@@ -1,22 +1,12 @@
-# money-management-android
+# Money Management Android (`money-management-android`)
 
-Ứng dụng Android siêu nhẹ (mục tiêu **1.5–3 MB**, `arm64-v8a`) giúp đọc thông báo biến động số dư (MSB, ZaloPay, MoMo), ghi nhận tọa độ GPS, đồng bộ offline-first lên Backend và mở Web Dashboard qua WebView có xác thực sinh trắc học.
+Lightweight Kotlin Android app (~1.5–3 MB release APK, `arm64-v8a`) that:
+1. Listens to bank & e-wallet notifications (`MSB`, `ZaloPay`, `MoMo`) via `NotificationListenerService`.
+2. Captures best-effort GPS coordinates (`FusedLocationProviderClient`).
+3. Queues events offline in SQLite (`PendingTxDbHelper`) and retries via `WorkManager` with HMAC-SHA256 signatures (`X-Timestamp`, `X-Signature`), deleting local rows immediately once accepted by the backend.
+4. Secures secrets and Supabase OAuth tokens in `EncryptedSharedPreferences` (Android Keystore).
+5. Gates the embedded `WebView` dashboard behind `BiometricPrompt` + `FLAG_SECURE`, exchanging a 30-second one-time ticket via `POST /api/auth/webview-exchange` for an `HttpOnly` cookie.
 
-## Build APK bằng GitHub Actions (chỉ chạy khi gắn tag `v*`)
+## Build APK via GitHub Actions
 
-Workflow nằm tại [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml):
-- **Tự động build & tạo GitHub Release** khi đẩy tag dạng `v*` (VD: `v0.1.0`):
-  ```bash
-  git tag v0.1.0
-  git push origin v0.1.0
-  ```
-- Có thể chạy thủ công trong tab **Actions -> Build Android APK -> Run workflow** khi cần.
-- Nếu chưa cấu hình Keystore Secrets, workflow tự build bản `debug` để bạn cài test nhanh qua cáp USB (`adb install -r <file>.apk`).
-
-## Secrets cần thêm trên GitHub (khi build bản Release có ký)
-
-Vào **Settings -> Secrets and variables -> Actions** của repo và thêm:
-- `KEYSTORE_BASE64`: nội dung file `.keystore` đã mã hóa base64
-- `KEYSTORE_PASSWORD`: mật khẩu keystore
-- `KEY_ALIAS`: alias key
-- `KEY_PASSWORD`: mật khẩu key
+Push a tag `v*` (e.g., `v1.0.0`) or trigger **Build Android APK** manually from the GitHub Actions tab.
