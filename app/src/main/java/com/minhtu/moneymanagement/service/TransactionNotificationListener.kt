@@ -41,8 +41,8 @@ class TransactionNotificationListener : NotificationListenerService() {
                 packageName = packageName,
                 title = title,
                 body = body,
-                lat = location?.latitude,
-                lng = location?.longitude,
+                latitude = location?.latitude,
+                longitude = location?.longitude,
                 occurredAtMs = occurredAtMs
             )
             SyncTransactionsWorker.enqueue(applicationContext)

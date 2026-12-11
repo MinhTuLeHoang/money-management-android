@@ -10,8 +10,8 @@ data class PendingTx(
     val packageName: String,
     val title: String,
     val body: String,
-    val lat: Double?,
-    val lng: Double?,
+    val latitude: Double?,
+    val longitude: Double?,
     val occurredAtMs: Long,
     val retryCount: Int
 )
@@ -27,8 +27,8 @@ class PendingTxDbHelper(context: Context) :
                 package_name TEXT NOT NULL,
                 title TEXT NOT NULL,
                 body TEXT NOT NULL,
-                lat REAL,
-                lng REAL,
+                latitude REAL,
+                longitude REAL,
                 occurred_at_ms INTEGER NOT NULL,
                 retry_count INTEGER NOT NULL DEFAULT 0
             )
@@ -45,16 +45,16 @@ class PendingTxDbHelper(context: Context) :
         packageName: String,
         title: String,
         body: String,
-        lat: Double?,
-        lng: Double?,
+        latitude: Double?,
+        longitude: Double?,
         occurredAtMs: Long
     ): Long {
         val values = ContentValues().apply {
             put("package_name", packageName)
             put("title", title)
             put("body", body)
-            if (lat != null) put("lat", lat) else putNull("lat")
-            if (lng != null) put("lng", lng) else putNull("lng")
+            if (latitude != null) put("latitude", latitude) else putNull("latitude")
+            if (longitude != null) put("longitude", longitude) else putNull("longitude")
             put("occurred_at_ms", occurredAtMs)
             put("retry_count", 0)
         }
@@ -75,16 +75,16 @@ class PendingTxDbHelper(context: Context) :
         )
         cursor.use { c ->
             while (c.moveToNext()) {
-                val latIdx = c.getColumnIndexOrThrow("lat")
-                val lngIdx = c.getColumnIndexOrThrow("lng")
+                val latitudeIdx = c.getColumnIndexOrThrow("latitude")
+                val longitudeIdx = c.getColumnIndexOrThrow("longitude")
                 items.add(
                     PendingTx(
                         id = c.getLong(c.getColumnIndexOrThrow("id")),
                         packageName = c.getString(c.getColumnIndexOrThrow("package_name")),
                         title = c.getString(c.getColumnIndexOrThrow("title")),
                         body = c.getString(c.getColumnIndexOrThrow("body")),
-                        lat = if (c.isNull(latIdx)) null else c.getDouble(latIdx),
-                        lng = if (c.isNull(lngIdx)) null else c.getDouble(lngIdx),
+                        latitude = if (c.isNull(latitudeIdx)) null else c.getDouble(latitudeIdx),
+                        longitude = if (c.isNull(longitudeIdx)) null else c.getDouble(longitudeIdx),
                         occurredAtMs = c.getLong(c.getColumnIndexOrThrow("occurred_at_ms")),
                         retryCount = c.getInt(c.getColumnIndexOrThrow("retry_count"))
                     )
@@ -114,7 +114,7 @@ class PendingTxDbHelper(context: Context) :
 
     companion object {
         private const val DB_NAME = "pending_transactions.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_NAME = "pending_tx"
     }
 }

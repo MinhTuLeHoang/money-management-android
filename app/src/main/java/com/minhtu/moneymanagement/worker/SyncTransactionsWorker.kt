@@ -44,8 +44,8 @@ class SyncTransactionsWorker(
                 put("packageName", tx.packageName)
                 put("title", tx.title)
                 put("body", tx.body)
-                if (tx.lat != null) put("lat", tx.lat)
-                if (tx.lng != null) put("lng", tx.lng)
+                if (tx.latitude != null) put("latitude", tx.latitude)
+                if (tx.longitude != null) put("longitude", tx.longitude)
                 put("occurredAtMs", tx.occurredAtMs)
             }
             val rawBody = json.toString()
