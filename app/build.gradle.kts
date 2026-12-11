@@ -19,7 +19,7 @@ android {
         }
 
         // Default endpoints (can be overridden in SetupActivity -> EncryptedSharedPreferences)
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://money-management-be.vercel.app\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://money-management-web.vercel.app\"")
         buildConfigField("String", "DEFAULT_WEB_BASE_URL", "\"https://money-management-web.vercel.app\"")
     }
 
