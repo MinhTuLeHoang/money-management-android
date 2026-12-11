@@ -10,3 +10,19 @@ Lightweight Kotlin Android app (~1.5–3 MB release APK, `arm64-v8a`) that:
 ## Build APK via GitHub Actions
 
 Push a tag `v*` (e.g., `v1.0.0`) or trigger **Build Android APK** manually from the GitHub Actions tab.
+
+## Local Build & Install via CLI
+
+Requires **JDK 17**, **Android SDK (API 34)**, and `ANDROID_HOME` (or `local.properties` with `sdk.dir=...`):
+
+```powershell
+# Verify USB-connected phone (enable USB Debugging first)
+adb devices
+
+# Build & install debug APK directly to the phone
+.\gradlew.bat installDebug
+
+# Or build APK only (app/build/outputs/apk/debug/app-debug.apk) and install via adb
+.\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
