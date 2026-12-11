@@ -1,0 +1,120 @@
+package com.minhtu.moneymanagement.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+data class PendingTx(
+    val id: Long,
+    val packageName: String,
+    val title: String,
+    val body: String,
+    val lat: Double?,
+    val lng: Double?,
+    val occurredAtMs: Long,
+    val retryCount: Int
+)
+
+class PendingTxDbHelper(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_NAME (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                lat REAL,
+                lng REAL,
+                occurred_at_ms INTEGER NOT NULL,
+                retry_count INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS $TABLE_NAME")
+        onCreate(db)
+    }
+
+    fun enqueue(
+        packageName: String,
+        title: String,
+        body: String,
+        lat: Double?,
+        lng: Double?,
+        occurredAtMs: Long
+    ): Long {
+        val values = ContentValues().apply {
+            put("package_name", packageName)
+            put("title", title)
+            put("body", body)
+            if (lat != null) put("lat", lat) else putNull("lat")
+            if (lng != null) put("lng", lng) else putNull("lng")
+            put("occurred_at_ms", occurredAtMs)
+            put("retry_count", 0)
+        }
+        return writableDatabase.insert(TABLE_NAME, null, values)
+    }
+
+    fun listPending(limit: Int = 50): List<PendingTx> {
+        val items = mutableListOf<PendingTx>()
+        val cursor = readableDatabase.query(
+            TABLE_NAME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "occurred_at_ms ASC",
+            limit.toString()
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val latIdx = c.getColumnIndexOrThrow("lat")
+                val lngIdx = c.getColumnIndexOrThrow("lng")
+                items.add(
+                    PendingTx(
+                        id = c.getLong(c.getColumnIndexOrThrow("id")),
+                        packageName = c.getString(c.getColumnIndexOrThrow("package_name")),
+                        title = c.getString(c.getColumnIndexOrThrow("title")),
+                        body = c.getString(c.getColumnIndexOrThrow("body")),
+                        lat = if (c.isNull(latIdx)) null else c.getDouble(latIdx),
+                        lng = if (c.isNull(lngIdx)) null else c.getDouble(lngIdx),
+                        occurredAtMs = c.getLong(c.getColumnIndexOrThrow("occurred_at_ms")),
+                        retryCount = c.getInt(c.getColumnIndexOrThrow("retry_count"))
+                    )
+                )
+            }
+        }
+        return items
+    }
+
+    fun deleteById(id: Long) {
+        writableDatabase.delete(TABLE_NAME, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun incrementRetry(id: Long) {
+        writableDatabase.execSQL(
+            "UPDATE $TABLE_NAME SET retry_count = retry_count + 1 WHERE id = ?",
+            arrayOf(id)
+        )
+    }
+
+    fun countPending(): Int {
+        val cursor = readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_NAME", null)
+        cursor.use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    companion object {
+        private const val DB_NAME = "pending_transactions.db"
+        private const val DB_VERSION = 1
+        private const val TABLE_NAME = "pending_tx"
+    }
+}
