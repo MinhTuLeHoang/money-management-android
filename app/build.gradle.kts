@@ -11,16 +11,15 @@ android {
         applicationId = "com.minhtu.moneymanagement"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += "arm64-v8a"
         }
 
-        // Default endpoints (can be overridden in SetupActivity -> EncryptedSharedPreferences)
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://money-management-web.vercel.app\"")
-        buildConfigField("String", "DEFAULT_WEB_BASE_URL", "\"https://money-management-web.vercel.app\"")
+        // Default BFF server endpoint (can be overridden in Advanced Settings)
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://money-management-web.vercel.app\"")
     }
 
     signingConfigs {
@@ -91,9 +90,4 @@ dependencies {
 
     // FusedLocationProviderClient for GPS coordinates
     implementation("com.google.android.gms:play-services-location:21.3.0")
-
-    // Google Credential Manager (Native Google Sign-In)
-    implementation("androidx.credentials:credentials:1.3.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }
