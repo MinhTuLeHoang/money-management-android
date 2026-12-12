@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -25,15 +26,11 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.credentials.CredentialManager
-import androidx.credentials.GetCredentialRequest
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.minhtu.moneymanagement.BuildConfig
 import com.minhtu.moneymanagement.R
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
+import com.minhtu.moneymanagement.security.BackendClient
 import com.minhtu.moneymanagement.security.SecurePrefs
-import com.minhtu.moneymanagement.security.SupabaseAuthClient
-import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import java.util.concurrent.Executors
 
 class SetupActivity : AppCompatActivity() {
@@ -47,13 +44,8 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var tvAuthStatus: TextView
     private lateinit var tvPendingCount: TextView
     private lateinit var tvWatchedAppsSummary: TextView
-
-    private lateinit var etApiUrl: EditText
-    private lateinit var etWebUrl: EditText
-    private lateinit var etIngestSecret: EditText
-    private lateinit var etSupabaseUrl: EditText
-    private lateinit var etSupabaseAnonKey: EditText
-    private lateinit var etGoogleClientId: EditText
+    private lateinit var btnOpenDashboard: Button
+    private lateinit var btnAuthAction: Button
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -72,20 +64,8 @@ class SetupActivity : AppCompatActivity() {
         tvAuthStatus = findViewById(R.id.tvAuthStatus)
         tvPendingCount = findViewById(R.id.tvPendingCount)
         tvWatchedAppsSummary = findViewById(R.id.tvWatchedAppsSummary)
-
-        etApiUrl = findViewById(R.id.etApiUrl)
-        etWebUrl = findViewById(R.id.etWebUrl)
-        etIngestSecret = findViewById(R.id.etIngestSecret)
-        etSupabaseUrl = findViewById(R.id.etSupabaseUrl)
-        etSupabaseAnonKey = findViewById(R.id.etSupabaseAnonKey)
-        etGoogleClientId = findViewById(R.id.etGoogleClientId)
-
-        etApiUrl.setText(prefs.apiBaseUrl)
-        etWebUrl.setText(prefs.webBaseUrl)
-        etIngestSecret.setText(prefs.ingestSecret)
-        etSupabaseUrl.setText(prefs.supabaseUrl)
-        etSupabaseAnonKey.setText(prefs.supabaseAnonKey)
-        etGoogleClientId.setText(prefs.googleWebClientId)
+        btnOpenDashboard = findViewById(R.id.btnOpenDashboard)
+        btnAuthAction = findViewById(R.id.btnAuthAction)
 
         findViewById<Button>(R.id.btnNotiAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -136,29 +116,22 @@ class SetupActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
-        findViewById<Button>(R.id.btnSaveConfig).setOnClickListener {
-            saveConfigInputs()
-            Toast.makeText(this, "Đã lưu cấu hình vào Android Keystore", Toast.LENGTH_SHORT).show()
-            SyncTransactionsWorker.enqueue(this)
-        }
-
-        findViewById<Button>(R.id.btnGoogleSignIn).setOnClickListener {
-            saveConfigInputs()
-            startGoogleSignIn()
-        }
-
-        findViewById<Button>(R.id.btnOpenDashboard).setOnClickListener {
-            saveConfigInputs()
-            if (!prefs.isConfigured()) {
-                Toast.makeText(
-                    this,
-                    "Vui lòng nhập Ingest Secret và đăng nhập Google trước.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@setOnClickListener
-            }
+        btnOpenDashboard.setOnClickListener {
             startActivity(Intent(this, MainActivity::class.java))
             finish()
+        }
+
+        btnAuthAction.setOnClickListener {
+            if (prefs.isConfigured()) {
+                performLogout()
+            } else {
+                startActivity(Intent(this, MainActivity::class.java))
+                finish()
+            }
+        }
+
+        findViewById<Button>(R.id.btnAdvancedServer).setOnClickListener {
+            showAdvancedServerDialog()
         }
     }
 
@@ -167,13 +140,40 @@ class SetupActivity : AppCompatActivity() {
         refreshStatusBadges()
     }
 
-    private fun saveConfigInputs() {
-        prefs.apiBaseUrl = etApiUrl.text.toString()
-        prefs.webBaseUrl = etWebUrl.text.toString()
-        prefs.ingestSecret = etIngestSecret.text.toString()
-        prefs.supabaseUrl = etSupabaseUrl.text.toString()
-        prefs.supabaseAnonKey = etSupabaseAnonKey.text.toString()
-        prefs.googleWebClientId = etGoogleClientId.text.toString()
+    private fun performLogout() {
+        val token = prefs.deviceToken
+        val serverUrl = prefs.serverBaseUrl
+        prefs.clearAuthTokens()
+        executor.execute {
+            BackendClient.revokeDevice(serverUrl, token)
+        }
+        Toast.makeText(this, "Đã đăng xuất thiết bị", Toast.LENGTH_SHORT).show()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        startActivity(intent)
+        finish()
+    }
+
+    private fun showAdvancedServerDialog() {
+        val input = EditText(this).apply {
+            setText(prefs.serverBaseUrl)
+            hint = BuildConfig.DEFAULT_SERVER_URL
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cài đặt nâng cao")
+            .setMessage("Địa chỉ Server BFF (chỉ thay đổi khi dev/staging):")
+            .setView(input)
+            .setPositiveButton("Lưu") { _, _ ->
+                prefs.serverBaseUrl = input.text.toString()
+                Toast.makeText(this, "Đã lưu Server URL", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Mặc định") { _, _ ->
+                prefs.serverBaseUrl = BuildConfig.DEFAULT_SERVER_URL
+                Toast.makeText(this, "Đã khôi phục mặc định", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Huỷ", null)
+            .show()
     }
 
     private fun refreshStatusBadges() {
@@ -203,11 +203,14 @@ class SetupActivity : AppCompatActivity() {
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
         tvBatteryStatus.text = if (ignoringBattery) "TỐI ƯU" else "CẦN TẮT"
 
-        tvAuthStatus.text = if (prefs.ownerEmail.isNotBlank()) {
-            "Đã đăng nhập: ${prefs.ownerEmail}"
+        val loggedIn = prefs.isConfigured()
+        tvAuthStatus.text = if (loggedIn) {
+            "Đã đăng nhập: ${prefs.ownerEmail.ifBlank { "Chủ sở hữu" }}"
         } else {
-            "Chưa đăng nhập Google"
+            "Chưa đăng nhập"
         }
+        btnOpenDashboard.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        btnAuthAction.text = if (loggedIn) "Đăng xuất" else "Quay lại Đăng nhập"
 
         val pending = PendingTxDbHelper.getInstance(this).countPending()
         tvPendingCount.text = "Hàng đợi offline SQLite: $pending giao dịch"
@@ -390,79 +393,6 @@ class SetupActivity : AppCompatActivity() {
         }
 
         dialog.show()
-    }
-
-    private fun startGoogleSignIn() {
-        val clientId = prefs.googleWebClientId
-        val supabaseUrl = prefs.supabaseUrl
-        val anonKey = prefs.supabaseAnonKey
-        if (clientId.isBlank() || supabaseUrl.isBlank() || anonKey.isBlank()) {
-            Toast.makeText(
-                this,
-                "Thiếu Supabase URL, Anon Key hoặc Google Web Client ID.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(clientId)
-            .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
-        val credentialManager = CredentialManager.create(this)
-        credentialManager.getCredentialAsync(
-            this,
-            request,
-            null,
-            ContextCompat.getMainExecutor(this),
-            object : androidx.credentials.CredentialManagerCallback<androidx.credentials.GetCredentialResponse, androidx.credentials.exceptions.GetCredentialException> {
-                override fun onResult(result: androidx.credentials.GetCredentialResponse) {
-                    val credential = result.credential
-                    if (credential is androidx.credentials.CustomCredential &&
-                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                    ) {
-                        val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-                        exchangeGoogleToken(supabaseUrl, anonKey, googleCred.idToken)
-                    } else {
-                        Toast.makeText(this@SetupActivity, "Credential không hợp lệ", Toast.LENGTH_SHORT).show()
-                    }
-                }
-
-                override fun onError(e: androidx.credentials.exceptions.GetCredentialException) {
-                    Toast.makeText(
-                        this@SetupActivity,
-                        "Đăng nhập Google thất bại: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        )
-    }
-
-    private fun exchangeGoogleToken(supabaseUrl: String, anonKey: String, idToken: String) {
-        executor.execute {
-            try {
-                val session = SupabaseAuthClient.signInWithGoogleIdToken(supabaseUrl, anonKey, idToken)
-                prefs.supabaseAccessToken = session.accessToken
-                prefs.supabaseRefreshToken = session.refreshToken
-                prefs.accessTokenExpiresAtMs = System.currentTimeMillis() + session.expiresInSeconds * 1000L
-                prefs.ownerEmail = session.email
-
-                runOnUiThread {
-                    refreshStatusBadges()
-                    Toast.makeText(this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "Lỗi Supabase Auth: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
     }
 
     override fun onDestroy() {

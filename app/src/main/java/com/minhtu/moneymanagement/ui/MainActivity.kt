@@ -3,6 +3,7 @@ package com.minhtu.moneymanagement.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -12,29 +13,42 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.minhtu.moneymanagement.BuildConfig
 import com.minhtu.moneymanagement.R
+import com.minhtu.moneymanagement.security.BackendClient
 import com.minhtu.moneymanagement.security.SecurePrefs
-import com.minhtu.moneymanagement.security.SupabaseAuthClient
+import com.minhtu.moneymanagement.security.UnauthorizedDeviceException
+import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SecurePrefs
+    private lateinit var authContainer: FrameLayout
+    private lateinit var landingContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var tvLoading: TextView
     private lateinit var btnRetryAuth: Button
+    private lateinit var btnLandingLogin: Button
+    private lateinit var tvLandingStatus: TextView
+    private lateinit var tvAppVersion: TextView
     private val executor = Executors.newSingleThreadExecutor()
 
     private var pendingTicket: String? = null
     private var ticketInjected = false
+    private var webViewConfigured = false
+    private var biometricStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,16 +60,27 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         prefs = SecurePrefs(this)
+        authContainer = findViewById(R.id.authContainer)
+        landingContainer = findViewById(R.id.landingContainer)
         webView = findViewById(R.id.webView)
         tvLoading = findViewById(R.id.tvLoading)
         btnRetryAuth = findViewById(R.id.btnRetryAuth)
+        btnLandingLogin = findViewById(R.id.btnLandingLogin)
+        tvLandingStatus = findViewById(R.id.tvLandingStatus)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+
+        tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
 
         btnRetryAuth.setOnClickListener {
             btnRetryAuth.visibility = View.GONE
             promptBiometricGate()
         }
 
-        findViewById<Button>(R.id.btnOpenSetup).setOnClickListener {
+        btnLandingLogin.setOnClickListener {
+            startBrowserLogin()
+        }
+
+        findViewById<ImageButton>(R.id.btnOpenSetup).setOnClickListener {
             startActivity(Intent(this, SetupActivity::class.java))
         }
 
@@ -70,14 +95,102 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        if (!handleOAuthCallbackIntent(intent)) {
+            syncUiState()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // If user logged out from SetupActivity or just returned, keep UI state in sync
+        if (!prefs.isConfigured() && authContainer.visibility == View.VISIBLE) {
+            biometricStarted = false
+            syncUiState()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthCallbackIntent(intent)
+    }
+
+    private fun syncUiState() {
         if (!prefs.isConfigured()) {
-            startActivity(Intent(this, SetupActivity::class.java))
-            finish()
+            landingContainer.visibility = View.VISIBLE
+            authContainer.visibility = View.GONE
             return
         }
 
-        configureLockedWebView()
-        promptBiometricGate()
+        landingContainer.visibility = View.GONE
+        authContainer.visibility = View.VISIBLE
+        if (!webViewConfigured) {
+            configureLockedWebView()
+            webViewConfigured = true
+        }
+        if (!biometricStarted) {
+            biometricStarted = true
+            promptBiometricGate()
+        }
+    }
+
+    private fun startBrowserLogin() {
+        val pkce = BackendClient.generatePkcePair()
+        prefs.pendingPkceVerifier = pkce.codeVerifier
+        val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android Device" }
+        val url = BackendClient.buildMobileAuthUrl(prefs.serverBaseUrl, pkce.codeChallenge, deviceName)
+        startActivity(Intent(Intent.ACTION_VIEW, url))
+    }
+
+    private fun handleOAuthCallbackIntent(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        if (data.scheme != "moneymanager" || data.host != "auth") return false
+
+        val code = data.getQueryParameter("code")?.trim().orEmpty()
+        val verifier = prefs.pendingPkceVerifier
+        if (code.isBlank() || verifier.isBlank()) {
+            Toast.makeText(this, "Phiên đăng nhập không hợp lệ, vui lòng thử lại.", Toast.LENGTH_LONG).show()
+            return false
+        }
+
+        landingContainer.visibility = View.VISIBLE
+        authContainer.visibility = View.GONE
+        btnLandingLogin.isEnabled = false
+        tvLandingStatus.visibility = View.VISIBLE
+        tvLandingStatus.text = "Đang hoàn tất đăng nhập..."
+
+        executor.execute {
+            try {
+                val result = BackendClient.exchangeMobileAuthCode(prefs.serverBaseUrl, code, verifier)
+                prefs.deviceId = result.deviceId
+                prefs.deviceToken = result.deviceToken
+                prefs.ownerEmail = result.email
+                prefs.pendingPkceVerifier = ""
+                SyncTransactionsWorker.enqueue(this)
+
+                runOnUiThread {
+                    btnLandingLogin.isEnabled = true
+                    tvLandingStatus.visibility = View.GONE
+                    val notiEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
+                        .contains(packageName)
+                    if (!notiEnabled) {
+                        Toast.makeText(
+                            this,
+                            "Đăng nhập thành công! Vui lòng cấp quyền đọc thông báo.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        startActivity(Intent(this, SetupActivity::class.java))
+                    }
+                    syncUiState()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    btnLandingLogin.isEnabled = true
+                    tvLandingStatus.text = "Đăng nhập thất bại: ${e.message}"
+                }
+            }
+        }
+        return true
     }
 
     private fun promptBiometricGate() {
@@ -109,40 +222,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadDashboardWithOneTimeTicket() {
-        tvLoading.text = "Đang lấy vé phiên làm việc..."
+        tvLoading.text = "Đang kết nối phiên làm việc..."
         executor.execute {
             try {
-                // Silent token refresh if near expiry (never asks Google Sign-In again)
-                val now = System.currentTimeMillis()
-                if (now >= prefs.accessTokenExpiresAtMs - 60_000L &&
-                    prefs.supabaseUrl.isNotBlank() &&
-                    prefs.supabaseAnonKey.isNotBlank()
-                ) {
-                    val refreshed = SupabaseAuthClient.refreshSession(
-                        prefs.supabaseUrl,
-                        prefs.supabaseAnonKey,
-                        prefs.supabaseRefreshToken
-                    )
-                    prefs.supabaseAccessToken = refreshed.accessToken
-                    prefs.supabaseRefreshToken = refreshed.refreshToken
-                    prefs.accessTokenExpiresAtMs = now + refreshed.expiresInSeconds * 1000L
-                }
-
-                val ticket = SupabaseAuthClient.requestWebViewTicket(
-                    prefs.apiBaseUrl,
-                    prefs.supabaseAccessToken
+                val ticket = BackendClient.requestWebViewTicket(
+                    prefs.serverBaseUrl,
+                    prefs.deviceToken
                 )
                 pendingTicket = ticket
                 ticketInjected = false
 
                 runOnUiThread {
-                    webView.loadUrl(prefs.webBaseUrl)
+                    webView.loadUrl(prefs.serverBaseUrl)
+                }
+            } catch (_: UnauthorizedDeviceException) {
+                prefs.clearAuthTokens()
+                runOnUiThread {
+                    biometricStarted = false
+                    Toast.makeText(this, "Phiên thiết bị đã hết hạn hoặc bị thu hồi.", Toast.LENGTH_LONG).show()
+                    syncUiState()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    tvLoading.text = "Lỗi kết nối phiên: ${e.message}"
+                    tvLoading.text = "Lỗi kết nối: ${e.message}"
                     btnRetryAuth.visibility = View.VISIBLE
-                    Toast.makeText(this, "Vui lòng kiểm tra cấu hình hoặc đăng nhập lại", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -150,7 +253,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureLockedWebView() {
-        val allowedHost = Uri.parse(prefs.webBaseUrl).host.orEmpty()
+        val allowedHost = Uri.parse(prefs.serverBaseUrl).host.orEmpty()
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -170,7 +273,6 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val targetUri = request?.url ?: return true
                 val targetHost = targetUri.host.orEmpty()
-                // Allow same-host navigation; open external links (e.g. Google Maps) in external browser
                 if (targetHost == allowedHost) {
                     return false
                 }

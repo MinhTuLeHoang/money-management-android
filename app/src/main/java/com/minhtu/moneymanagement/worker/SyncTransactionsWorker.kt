@@ -10,7 +10,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
-import com.minhtu.moneymanagement.security.HmacSigner
 import com.minhtu.moneymanagement.security.SecurePrefs
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -25,10 +24,10 @@ class SyncTransactionsWorker(
 
     override suspend fun doWork(): Result {
         val prefs = SecurePrefs(applicationContext)
-        val secret = prefs.ingestSecret
-        val apiBase = prefs.apiBaseUrl
-        if (secret.isBlank() || apiBase.isBlank()) {
-            return Result.retry()
+        val deviceToken = prefs.deviceToken
+        val serverBase = prefs.serverBaseUrl
+        if (deviceToken.isBlank() || serverBase.isBlank()) {
+            return Result.failure()
         }
 
         val db = PendingTxDbHelper.getInstance(applicationContext)
@@ -50,10 +49,8 @@ class SyncTransactionsWorker(
                 put("occurredAtMs", tx.occurredAtMs)
             }
             val rawBody = json.toString()
-            val ts = System.currentTimeMillis()
-            val sig = HmacSigner.signIngest(secret, ts, rawBody)
 
-            val statusCode = postIngest("$apiBase/api/ingest", ts, sig, rawBody)
+            val statusCode = postIngest("$serverBase/api/ingest", deviceToken, rawBody)
             when {
                 statusCode in 200..299 -> {
                     // Delete immediately once accepted/deduplicated/ignored by server
@@ -62,6 +59,10 @@ class SyncTransactionsWorker(
                 statusCode == 400 -> {
                     // Malformed payload will never succeed on retry
                     db.deleteById(tx.id)
+                }
+                statusCode == 401 || statusCode == 403 -> {
+                    // Revoked or invalid device token — stop retrying until user signs in again
+                    return Result.failure()
                 }
                 else -> {
                     db.incrementRetry(tx.id)
@@ -75,8 +76,7 @@ class SyncTransactionsWorker(
 
     private fun postIngest(
         endpoint: String,
-        timestampMs: Long,
-        signature: String,
+        deviceToken: String,
         rawBody: String
     ): Int {
         var conn: HttpURLConnection? = null
@@ -88,8 +88,7 @@ class SyncTransactionsWorker(
                 readTimeout = 15_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("X-Timestamp", timestampMs.toString())
-                setRequestProperty("X-Signature", signature)
+                setRequestProperty("Authorization", "Bearer $deviceToken")
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(rawBody)

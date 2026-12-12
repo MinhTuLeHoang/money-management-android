@@ -4,44 +4,116 @@
     android:layout_height="match_parent"
     android:background="#F8FAFC">
 
-    <WebView
-        android:id="@+id/webView"
+    <!-- Authenticated: WebView & Biometric Gate -->
+    <FrameLayout
+        android:id="@+id/authContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="gone" />
+        android:visibility="gone">
 
-    <LinearLayout
+        <WebView
+            android:id="@+id/webView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/loadingContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:id="@+id/tvLoading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="Đang chờ xác thực sinh trắc học..."
+                android:textColor="#334155"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnRetryAuth"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Thử lại"
+                android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Unauthenticated: Landing Screen -->
+    <FrameLayout
+        android:id="@+id/landingContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="24dp">
+        android:padding="24dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Money Manager"
+                android:textColor="#0F172A"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="Theo dõi thu chi &amp; tự động đồng bộ giao dịch"
+                android:textColor="#64748B"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnLandingLogin"
+                android:layout_width="220dp"
+                android:layout_height="48dp"
+                android:layout_marginTop="28dp"
+                android:text="Đăng nhập"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/tvLandingStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:textColor="#64748B"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tvLoading"
+            android:id="@+id/tvAppVersion"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="Đang chờ xác thực sinh trắc học..."
-            android:textColor="#334155"
-            android:textSize="15sp" />
+            android:layout_gravity="bottom|end"
+            android:text="v1.0.0"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
+    </FrameLayout>
 
-        <Button
-            android:id="@+id/btnRetryAuth"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Thử lại"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <Button
+    <!-- Corner Gear Icon (always accessible) -->
+    <ImageButton
         android:id="@+id/btnOpenSetup"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
         android:layout_gravity="top|end"
-        android:layout_margin="8dp"
-        android:text="Cài đặt"
-        android:textSize="12sp" />
+        android:layout_margin="12dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Cài đặt"
+        android:padding="10dp"
+        android:src="@drawable/ic_settings" />
 </FrameLayout>
