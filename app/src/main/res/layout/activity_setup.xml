@@ -114,6 +114,22 @@
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/btnWatchedApps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Chọn App Ngân Hàng / Ví Theo Dõi" />
+
+            <TextView
+                android:id="@+id/tvWatchedAppsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Đang theo dõi: 5 app"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- Config -->

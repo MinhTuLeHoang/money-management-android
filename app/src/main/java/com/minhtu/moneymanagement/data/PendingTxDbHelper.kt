@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 data class PendingTx(
     val id: Long,
     val packageName: String,
+    val sourceCode: String?,
     val title: String,
     val body: String,
     val latitude: Double?,
@@ -16,7 +17,7 @@ data class PendingTx(
     val retryCount: Int
 )
 
-class PendingTxDbHelper(context: Context) :
+class PendingTxDbHelper private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -25,6 +26,7 @@ class PendingTxDbHelper(context: Context) :
             CREATE TABLE $TABLE_NAME (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 package_name TEXT NOT NULL,
+                source_code TEXT,
                 title TEXT NOT NULL,
                 body TEXT NOT NULL,
                 latitude REAL,
@@ -37,12 +39,21 @@ class PendingTxDbHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN source_code TEXT")
+                return
+            } catch (_: Exception) {
+                // Fall back to recreate if schema is incompatible
+            }
+        }
         db.execSQL("DROP TABLE IF EXISTS $TABLE_NAME")
         onCreate(db)
     }
 
     fun enqueue(
         packageName: String,
+        sourceCode: String?,
         title: String,
         body: String,
         latitude: Double?,
@@ -51,6 +62,7 @@ class PendingTxDbHelper(context: Context) :
     ): Long {
         val values = ContentValues().apply {
             put("package_name", packageName)
+            if (sourceCode.isNullOrBlank()) putNull("source_code") else put("source_code", sourceCode)
             put("title", title)
             put("body", body)
             if (latitude != null) put("latitude", latitude) else putNull("latitude")
@@ -61,13 +73,13 @@ class PendingTxDbHelper(context: Context) :
         return writableDatabase.insert(TABLE_NAME, null, values)
     }
 
-    fun listPending(limit: Int = 50): List<PendingTx> {
+    fun listPending(limit: Int = 50, maxRetries: Int = 10): List<PendingTx> {
         val items = mutableListOf<PendingTx>()
         val cursor = readableDatabase.query(
             TABLE_NAME,
             null,
-            null,
-            null,
+            "retry_count < ?",
+            arrayOf(maxRetries.toString()),
             null,
             null,
             "occurred_at_ms ASC",
@@ -77,10 +89,12 @@ class PendingTxDbHelper(context: Context) :
             while (c.moveToNext()) {
                 val latitudeIdx = c.getColumnIndexOrThrow("latitude")
                 val longitudeIdx = c.getColumnIndexOrThrow("longitude")
+                val sourceCodeIdx = c.getColumnIndex("source_code")
                 items.add(
                     PendingTx(
                         id = c.getLong(c.getColumnIndexOrThrow("id")),
                         packageName = c.getString(c.getColumnIndexOrThrow("package_name")),
+                        sourceCode = if (sourceCodeIdx < 0 || c.isNull(sourceCodeIdx)) null else c.getString(sourceCodeIdx),
                         title = c.getString(c.getColumnIndexOrThrow("title")),
                         body = c.getString(c.getColumnIndexOrThrow("body")),
                         latitude = if (c.isNull(latitudeIdx)) null else c.getDouble(latitudeIdx),
@@ -114,7 +128,16 @@ class PendingTxDbHelper(context: Context) :
 
     companion object {
         private const val DB_NAME = "pending_transactions.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_NAME = "pending_tx"
+
+        @Volatile
+        private var instance: PendingTxDbHelper? = null
+
+        fun getInstance(context: Context): PendingTxDbHelper {
+            return instance ?: synchronized(this) {
+                instance ?: PendingTxDbHelper(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }

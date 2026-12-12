@@ -31,8 +31,8 @@ class SyncTransactionsWorker(
             return Result.retry()
         }
 
-        val db = PendingTxDbHelper(applicationContext)
-        val pending = db.listPending(limit = 50)
+        val db = PendingTxDbHelper.getInstance(applicationContext)
+        val pending = db.listPending(limit = 50, maxRetries = MAX_RETRIES)
         if (pending.isEmpty()) {
             return Result.success()
         }
@@ -42,6 +42,7 @@ class SyncTransactionsWorker(
         for (tx in pending) {
             val json = JSONObject().apply {
                 put("packageName", tx.packageName)
+                if (!tx.sourceCode.isNullOrBlank()) put("sourceCode", tx.sourceCode)
                 put("title", tx.title)
                 put("body", tx.body)
                 if (tx.latitude != null) put("latitude", tx.latitude)
@@ -104,6 +105,7 @@ class SyncTransactionsWorker(
 
     companion object {
         private const val UNIQUE_WORK_NAME = "sync_pending_transactions"
+        private const val MAX_RETRIES = 10
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
