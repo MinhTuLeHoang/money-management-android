@@ -1,9 +1,9 @@
-name: Build Android APK
+name: Build & Release Android APK
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - master
   workflow_dispatch:
     inputs:
       build_type:
@@ -20,12 +20,23 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build Lightweight APK (arm64-v8a)
+    name: Build & Release APK (arm64-v8a)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract app version from Gradle
+        id: version
+        run: |
+          VERSION=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -47,7 +58,7 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::KEYSTORE_BASE64 secret not set — building unsigned release/debug APK."
+            echo "::notice::KEYSTORE_BASE64 secret not set — building debug APK."
           fi
 
       - name: Build APK
@@ -64,35 +75,52 @@ jobs:
             ./gradlew assembleRelease --no-daemon
           fi
 
-      - name: Locate APK & Measure Size
+      - name: Package Versioned APK & Measure Size
         id: apk
         run: |
-          APK_FILE=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
-          if [ -z "$APK_FILE" ]; then
+          RAW_APK=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
             echo "::error::No APK file found in app/build/outputs/apk"
             exit 1
           fi
-          SIZE_BYTES=$(stat -c%s "$APK_FILE")
+          VERSION="${{ steps.version.outputs.version }}"
+          APK_NAME="money-management-v${VERSION}.apk"
+          RENAMED_APK="app/build/outputs/apk/${APK_NAME}"
+          cp "$RAW_APK" "$RENAMED_APK"
+
+          SIZE_BYTES=$(stat -c%s "$RENAMED_APK")
           SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE_BYTES / 1048576}")
-          echo "path=$APK_FILE" >> "$GITHUB_OUTPUT"
+          echo "path=$RENAMED_APK" >> "$GITHUB_OUTPUT"
+          echo "filename=$APK_NAME" >> "$GITHUB_OUTPUT"
           echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
+
           echo "### Build Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **APK:** \`$(basename "$APK_FILE")\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Version:** \`v${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **APK:** \`${APK_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Size:** **${SIZE_MB} MB** (${SIZE_BYTES} bytes)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: money-management-android-${{ github.ref_name }}
-          path: ${{ steps.apk.outputs.path }}
-          retention-days: 30
-
-      - name: Create GitHub Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
           files: ${{ steps.apk.outputs.path }}
           generate_release_notes: true
           body: |
+            - **Version:** `v${{ steps.version.outputs.version }}`
+            - **APK:** `${{ steps.apk.outputs.filename }}`
             - **APK Size:** ${{ steps.apk.outputs.size_mb }} MB
-            - **Install via USB (`adb`):** `adb install -r $(basename "${{ steps.apk.outputs.path }}")`
+            - **Install via USB (`adb`):** `adb install -r ${{ steps.apk.outputs.filename }}`
+
+      - name: Prune old releases (keep 3 latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' \
+            | while read -r old_tag; do
+                if [ -n "$old_tag" ]; then
+                  echo "Deleting old release: $old_tag"
+                  gh release delete "$old_tag" --yes --cleanup-tag
+                fi
+              done
