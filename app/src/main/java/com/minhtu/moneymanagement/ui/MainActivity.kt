@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: SecurePrefs
     private lateinit var webView: WebView
     private lateinit var tvLoading: TextView
+    private lateinit var btnRetryAuth: Button
     private val executor = Executors.newSingleThreadExecutor()
 
     private var pendingTicket: String? = null
@@ -46,10 +48,27 @@ class MainActivity : AppCompatActivity() {
         prefs = SecurePrefs(this)
         webView = findViewById(R.id.webView)
         tvLoading = findViewById(R.id.tvLoading)
+        btnRetryAuth = findViewById(R.id.btnRetryAuth)
+
+        btnRetryAuth.setOnClickListener {
+            btnRetryAuth.visibility = View.GONE
+            promptBiometricGate()
+        }
 
         findViewById<Button>(R.id.btnOpenSetup).setOnClickListener {
             startActivity(Intent(this, SetupActivity::class.java))
         }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         if (!prefs.isConfigured()) {
             startActivity(Intent(this, SetupActivity::class.java))
@@ -75,6 +94,7 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     tvLoading.text = "Xác thực sinh trắc học thất bại: $errString"
+                    btnRetryAuth.visibility = View.VISIBLE
                 }
             }
         )
@@ -121,6 +141,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     tvLoading.text = "Lỗi kết nối phiên: ${e.message}"
+                    btnRetryAuth.visibility = View.VISIBLE
                     Toast.makeText(this, "Vui lòng kiểm tra cấu hình hoặc đăng nhập lại", Toast.LENGTH_LONG).show()
                 }
             }

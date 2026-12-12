@@ -25,6 +25,14 @@
             android:text="Đang chờ xác thực sinh trắc học..."
             android:textColor="#334155"
             android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnRetryAuth"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Thử lại"
+            android:visibility="gone" />
     </LinearLayout>
 
     <Button

@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.minhtu.moneymanagement.BuildConfig
+import org.json.JSONArray
+import org.json.JSONObject
 
 class SecurePrefs(context: Context) {
     private val prefs: SharedPreferences
@@ -65,6 +67,67 @@ class SecurePrefs(context: Context) {
         get() = prefs.getString(KEY_OWNER_EMAIL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_OWNER_EMAIL, value).apply()
 
+    fun getWatchedPackageMap(): Map<String, String> {
+        val raw = prefs.getString(KEY_WATCHED_PACKAGES, null)
+        if (raw.isNullOrBlank()) {
+            return DEFAULT_WATCHED_PACKAGES
+        }
+        return try {
+            val obj = JSONObject(raw)
+            val map = linkedMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val src = obj.optString(pkg, "").trim().uppercase()
+                if (pkg.isNotBlank() && src.isNotBlank()) {
+                    map[pkg.lowercase()] = src
+                }
+            }
+            map
+        } catch (_: Exception) {
+            DEFAULT_WATCHED_PACKAGES
+        }
+    }
+
+    fun setWatchedPackageMap(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (pkg, src) ->
+            val p = pkg.trim().lowercase()
+            val s = src.trim().uppercase()
+            if (p.isNotBlank() && s.isNotBlank()) {
+                obj.put(p, s)
+            }
+        }
+        prefs.edit().putString(KEY_WATCHED_PACKAGES, obj.toString()).apply()
+    }
+
+    fun recordRecentNotificationPackage(packageName: String) {
+        val pkg = packageName.trim().lowercase()
+        if (pkg.isBlank()) return
+        val current = getRecentNotificationPackages().toMutableList()
+        current.remove(pkg)
+        current.add(0, pkg)
+        val trimmed = current.take(15)
+        val arr = JSONArray()
+        trimmed.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_RECENT_NOTI_PACKAGES, arr.toString()).apply()
+    }
+
+    fun getRecentNotificationPackages(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_NOTI_PACKAGES, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "")
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun isConfigured(): Boolean {
         return ingestSecret.isNotBlank() &&
             supabaseAccessToken.isNotBlank() &&
@@ -91,5 +154,15 @@ class SecurePrefs(context: Context) {
         private const val KEY_REFRESH_TOKEN = "supabase_refresh_token"
         private const val KEY_EXPIRES_AT_MS = "access_token_expires_at_ms"
         private const val KEY_OWNER_EMAIL = "owner_email"
+        private const val KEY_WATCHED_PACKAGES = "watched_packages_map"
+        private const val KEY_RECENT_NOTI_PACKAGES = "recent_noti_packages"
+
+        val DEFAULT_WATCHED_PACKAGES = mapOf(
+            "vn.com.msb.smartbanking" to "MSB",
+            "vn.com.msb.mbank" to "MSB",
+            "vn.com.vng.zalopay" to "ZALOPAY",
+            "com.vng.zalopay" to "ZALOPAY",
+            "com.mservice.momotransfer" to "MOMO"
+        )
     }
 }

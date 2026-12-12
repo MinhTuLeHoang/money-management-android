@@ -3,16 +3,25 @@ package com.minhtu.moneymanagement.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -37,6 +46,7 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var tvBatteryStatus: TextView
     private lateinit var tvAuthStatus: TextView
     private lateinit var tvPendingCount: TextView
+    private lateinit var tvWatchedAppsSummary: TextView
 
     private lateinit var etApiUrl: EditText
     private lateinit var etWebUrl: EditText
@@ -61,6 +71,7 @@ class SetupActivity : AppCompatActivity() {
         tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
         tvAuthStatus = findViewById(R.id.tvAuthStatus)
         tvPendingCount = findViewById(R.id.tvPendingCount)
+        tvWatchedAppsSummary = findViewById(R.id.tvWatchedAppsSummary)
 
         etApiUrl = findViewById(R.id.etApiUrl)
         etWebUrl = findViewById(R.id.etWebUrl)
@@ -81,14 +92,41 @@ class SetupActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnLocationPerm).setOnClickListener {
-            val perms = mutableListOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            val hasFine = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasFine) {
+                val perms = mutableListOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                locationPermissionLauncher.launch(perms.toTypedArray())
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                AlertDialog.Builder(this)
+                    .setTitle("Cho phép vị trí chạy nền")
+                    .setMessage("Để gắn địa điểm GPS khi nhận thông báo lúc tắt màn hình, vui lòng chọn \"Cho phép mọi lúc\" (Allow all the time).")
+                    .setPositiveButton("Mở Cài Đặt") { _, _ ->
+                        locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                    }
+                    .setNegativeButton("Để sau", null)
+                    .show()
+            } else {
+                Toast.makeText(this, "Quyền vị trí đã đầy đủ!", Toast.LENGTH_SHORT).show()
             }
-            locationPermissionLauncher.launch(perms.toTypedArray())
+        }
+
+        findViewById<Button>(R.id.btnWatchedApps).setOnClickListener {
+            showWatchedAppsPickerDialog()
         }
 
         findViewById<Button>(R.id.btnBatteryOpt).setOnClickListener {
@@ -143,11 +181,23 @@ class SetupActivity : AppCompatActivity() {
             .contains(packageName)
         tvNotiStatus.text = if (notiEnabled) "ĐÃ BẬT" else "CHƯA BẬT"
 
-        val hasLoc = ContextCompat.checkSelfPermission(
+        val hasFine = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        tvLocationStatus.text = if (hasLoc) "ĐÃ CẤP" else "CHƯA CẤP"
+        val hasBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        tvLocationStatus.text = when {
+            hasFine && hasBg -> "ĐÃ CẤP (NỀN)"
+            hasFine -> "CHỈ KHI MỞ APP"
+            else -> "CHƯA CẤP"
+        }
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
@@ -159,8 +209,187 @@ class SetupActivity : AppCompatActivity() {
             "Chưa đăng nhập Google"
         }
 
-        val pending = PendingTxDbHelper(this).countPending()
+        val pending = PendingTxDbHelper.getInstance(this).countPending()
         tvPendingCount.text = "Hàng đợi offline SQLite: $pending giao dịch"
+
+        val watched = prefs.getWatchedPackageMap()
+        val summaryText = watched.entries
+            .groupBy({ it.value }, { it.key })
+            .entries
+            .joinToString(", ") { (src, pkgs) -> "$src (${pkgs.size})" }
+        tvWatchedAppsSummary.text = if (watched.isEmpty()) {
+            "Chưa chọn app nào"
+        } else {
+            "Đang theo dõi ${watched.size} app: $summaryText"
+        }
+    }
+
+    private data class InstalledAppItem(
+        val packageName: String,
+        val label: String,
+        val icon: Drawable?,
+        val isRecent: Boolean,
+        val mappedSource: String?
+    )
+
+    private fun showWatchedAppsPickerDialog() {
+        val pm = packageManager
+        val watchedMap = prefs.getWatchedPackageMap().toMutableMap()
+        val recentSet = prefs.getRecentNotificationPackages().toSet()
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolvedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcherIntent, 0)
+        }
+
+        val seenPkgs = HashSet<String>()
+        val allItems = mutableListOf<InstalledAppItem>()
+        for (ri in resolvedApps) {
+            val pkg = ri.activityInfo?.packageName?.lowercase() ?: continue
+            if (pkg == packageName.lowercase() || !seenPkgs.add(pkg)) continue
+            val label = ri.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
+            val icon = try { ri.loadIcon(pm) } catch (_: Exception) { null }
+            allItems.add(
+                InstalledAppItem(
+                    packageName = pkg,
+                    label = label,
+                    icon = icon,
+                    isRecent = pkg in recentSet,
+                    mappedSource = watchedMap[pkg]
+                )
+            )
+        }
+
+        allItems.sortWith(
+            compareByDescending<InstalledAppItem> { it.mappedSource != null }
+                .thenByDescending { it.isRecent }
+                .thenBy { it.label.lowercase() }
+        )
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 16)
+        }
+        val searchInput = EditText(this).apply {
+            hint = "Tìm tên app (VD: MSB, Techcombank, MoMo...)"
+        }
+        val listView = ListView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.5).toInt()
+            )
+        }
+        container.addView(searchInput)
+        container.addView(listView)
+
+        val filtered = allItems.toMutableList()
+        val adapter = object : ArrayAdapter<InstalledAppItem>(this, 0, filtered) {
+            override fun getView(position: Int, convertView: android.view.View?, parent: ViewGroup): android.view.View {
+                val row = (convertView as? LinearLayout) ?: LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(12, 16, 12, 16)
+                    addView(ImageView(context).apply {
+                        id = android.R.id.icon
+                        layoutParams = LinearLayout.LayoutParams(96, 96).apply { marginEnd = 24 }
+                    })
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(TextView(context).apply {
+                            id = android.R.id.text1
+                            textSize = 15f
+                        })
+                        addView(TextView(context).apply {
+                            id = android.R.id.text2
+                            textSize = 12f
+                            setTextColor(0xFF64748B.toInt())
+                        })
+                    })
+                }
+                val item = getItem(position)!!
+                row.findViewById<ImageView>(android.R.id.icon).setImageDrawable(item.icon)
+                val badge = when {
+                    item.mappedSource != null -> " [${item.mappedSource}]"
+                    item.isRecent -> " (Vừa gửi noti)"
+                    else -> ""
+                }
+                row.findViewById<TextView>(android.R.id.text1).text = "${item.label}$badge"
+                row.findViewById<TextView>(android.R.id.text2).text = item.packageName
+                return row
+            }
+        }
+        listView.adapter = adapter
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase().orEmpty()
+                filtered.clear()
+                filtered.addAll(
+                    if (q.isEmpty()) allItems
+                    else allItems.filter {
+                        it.label.lowercase().contains(q) ||
+                            it.packageName.contains(q) ||
+                            (it.mappedSource?.lowercase()?.contains(q) == true)
+                    }
+                )
+                adapter.notifyDataSetChanged()
+            }
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Chọn app ngân hàng / ví")
+            .setView(container)
+            .setNegativeButton("Đóng") { _, _ -> refreshStatusBadges() }
+            .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val selected = filtered[position]
+            val codeInput = EditText(this).apply {
+                hint = "Mã nguồn tiền (VD: MSB, ZALOPAY, MOMO, TCB)"
+                setText(watchedMap[selected.packageName] ?: "")
+            }
+            AlertDialog.Builder(this)
+                .setTitle(selected.label)
+                .setMessage("Nhập mã nguồn tiền (code trên Web) để gắn cho app này:")
+                .setView(codeInput)
+                .setPositiveButton("Lưu") { _, _ ->
+                    val code = codeInput.text.toString().trim().uppercase()
+                    if (code.isNotBlank()) {
+                        watchedMap[selected.packageName] = code
+                    } else {
+                        watchedMap.remove(selected.packageName)
+                    }
+                    prefs.setWatchedPackageMap(watchedMap)
+                    val idx = allItems.indexOfFirst { it.packageName == selected.packageName }
+                    if (idx >= 0) {
+                        allItems[idx] = selected.copy(mappedSource = code.ifBlank { null })
+                    }
+                    filtered[position] = selected.copy(mappedSource = code.ifBlank { null })
+                    adapter.notifyDataSetChanged()
+                    refreshStatusBadges()
+                }
+                .setNeutralButton("Bỏ theo dõi") { _, _ ->
+                    watchedMap.remove(selected.packageName)
+                    prefs.setWatchedPackageMap(watchedMap)
+                    val idx = allItems.indexOfFirst { it.packageName == selected.packageName }
+                    if (idx >= 0) {
+                        allItems[idx] = selected.copy(mappedSource = null)
+                    }
+                    filtered[position] = selected.copy(mappedSource = null)
+                    adapter.notifyDataSetChanged()
+                    refreshStatusBadges()
+                }
+                .setNegativeButton("Huỷ", null)
+                .show()
+        }
+
+        dialog.show()
     }
 
     private fun startGoogleSignIn() {
