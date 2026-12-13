@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -66,6 +67,9 @@ class SetupActivity : AppCompatActivity() {
         tvWatchedAppsSummary = findViewById(R.id.tvWatchedAppsSummary)
         btnOpenDashboard = findViewById(R.id.btnOpenDashboard)
         btnAuthAction = findViewById(R.id.btnAuthAction)
+
+        findViewById<TextView>(R.id.tvSetupVersion).text = "v${BuildConfig.VERSION_NAME}"
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
 
         findViewById<Button>(R.id.btnNotiAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -176,10 +180,16 @@ class SetupActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun applyBadgeStyle(view: TextView, isOk: Boolean, okText: String, warnText: String) {
+        view.text = if (isOk) okText else warnText
+        view.setBackgroundResource(if (isOk) R.drawable.bg_badge_ok else R.drawable.bg_badge_warn)
+        view.setTextColor(if (isOk) 0xFF166534.toInt() else 0xFF92400E.toInt())
+    }
+
     private fun refreshStatusBadges() {
         val notiEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
             .contains(packageName)
-        tvNotiStatus.text = if (notiEnabled) "ĐÃ BẬT" else "CHƯA BẬT"
+        applyBadgeStyle(tvNotiStatus, notiEnabled, "ĐÃ BẬT", "CHƯA BẬT")
 
         val hasFine = ContextCompat.checkSelfPermission(
             this,
@@ -193,15 +203,16 @@ class SetupActivity : AppCompatActivity() {
         } else {
             true
         }
-        tvLocationStatus.text = when {
+        val locText = when {
             hasFine && hasBg -> "ĐÃ CẤP (NỀN)"
             hasFine -> "CHỈ KHI MỞ APP"
             else -> "CHƯA CẤP"
         }
+        applyBadgeStyle(tvLocationStatus, hasFine && hasBg, locText, locText)
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
-        tvBatteryStatus.text = if (ignoringBattery) "TỐI ƯU" else "CẦN TẮT"
+        applyBadgeStyle(tvBatteryStatus, ignoringBattery, "ĐÃ TỐI ƯU", "CẦN TẮT")
 
         val loggedIn = prefs.isConfigured()
         tvAuthStatus.text = if (loggedIn) {

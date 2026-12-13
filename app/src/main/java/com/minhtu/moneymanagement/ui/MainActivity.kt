@@ -6,8 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -21,7 +21,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.minhtu.moneymanagement.BuildConfig
 import com.minhtu.moneymanagement.R
@@ -52,11 +51,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Prevent screenshots & app-switcher previews of financial data
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
         setContentView(R.layout.activity_main)
 
         prefs = SecurePrefs(this)
@@ -86,11 +80,20 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
-                    webView.goBack()
+                if (webView.visibility == View.VISIBLE) {
+                    webView.evaluateJavascript(
+                        "(function(){ return window.__handleAndroidBack ? window.__handleAndroidBack() : false; })()"
+                    ) { result ->
+                        if (result != "true") {
+                            if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                finish()
+                            }
+                        }
+                    }
                 } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    finish()
                 }
             }
         })
@@ -171,16 +174,6 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     btnLandingLogin.isEnabled = true
                     tvLandingStatus.visibility = View.GONE
-                    val notiEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
-                        .contains(packageName)
-                    if (!notiEnabled) {
-                        Toast.makeText(
-                            this,
-                            "Đăng nhập thành công! Vui lòng cấp quyền đọc thông báo.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        startActivity(Intent(this, SetupActivity::class.java))
-                    }
                     syncUiState()
                 }
             } catch (e: Exception) {
@@ -251,12 +244,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private inner class AndroidBridge {
+        @JavascriptInterface
+        fun openSettings() {
+            runOnUiThread {
+                startActivity(Intent(this@MainActivity, SetupActivity::class.java))
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureLockedWebView() {
         val allowedHost = Uri.parse(prefs.serverBaseUrl).host.orEmpty()
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        webView.addJavascriptInterface(AndroidBridge(), "MoneyManagerAndroid")
 
         webView.settings.apply {
             javaScriptEnabled = true
