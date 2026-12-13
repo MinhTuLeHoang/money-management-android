@@ -11,15 +11,15 @@ android {
         applicationId = "com.minhtu.moneymanagement"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.1.1"
 
         ndk {
             abiFilters += "arm64-v8a"
         }
 
         // Default BFF server endpoint (can be overridden in Advanced Settings)
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://money-management-web.vercel.app\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://money-management-web-minhtulehoangs-projects.vercel.app\"")
     }
 
     signingConfigs {
