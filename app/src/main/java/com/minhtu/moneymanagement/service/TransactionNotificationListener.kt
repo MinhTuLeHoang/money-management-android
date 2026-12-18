@@ -4,11 +4,13 @@ import android.Manifest
 import android.app.Notification
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Tasks
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
@@ -93,11 +95,49 @@ class TransactionNotificationListener : NotificationListenerService() {
 
         if (!hasFine && !hasCoarse) return null
 
+        val client = LocationServices.getFusedLocationProviderClient(this)
+        val priority = if (hasFine) {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        } else {
+            Priority.PRIORITY_LOW_POWER
+        }
+
+        // Try fresh location first; isolate try/catch so a timeout still falls back to lastLocation
+        val current = try {
+            val cts = CancellationTokenSource()
+            val currentTask = client.getCurrentLocation(priority, cts.token)
+            try {
+                Tasks.await(currentTask, 3000, TimeUnit.MILLISECONDS)
+            } finally {
+                cts.cancel()
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (current != null) return current
+
+        val fusedLast = try {
+            Tasks.await(client.lastLocation, 1500, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            null
+        }
+        if (fusedLast != null) return fusedLast
+
+        return fetchLocationManagerFallback(hasFine)
+    }
+
+    @Suppress("MissingPermission")
+    private fun fetchLocationManagerFallback(hasFine: Boolean): Location? {
         return try {
-            val client = LocationServices.getFusedLocationProviderClient(this)
-            val currentTask = client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
-            val current = Tasks.await(currentTask, 2500, TimeUnit.MILLISECONDS)
-            current ?: Tasks.await(client.lastLocation, 1000, TimeUnit.MILLISECONDS)
+            val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return null
+            val providers = if (hasFine) {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            } else {
+                listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            }
+            providers
+                .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
+                .maxByOrNull { it.time }
         } catch (_: Exception) {
             null
         }

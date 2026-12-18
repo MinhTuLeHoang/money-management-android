@@ -32,6 +32,9 @@ import com.minhtu.moneymanagement.R
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
 import com.minhtu.moneymanagement.security.BackendClient
 import com.minhtu.moneymanagement.security.SecurePrefs
+import com.minhtu.moneymanagement.update.AppReleaseInfo
+import com.minhtu.moneymanagement.update.AppUpdateChecker
+import java.io.File
 import java.util.concurrent.Executors
 
 class SetupActivity : AppCompatActivity() {
@@ -41,12 +44,15 @@ class SetupActivity : AppCompatActivity() {
 
     private lateinit var tvNotiStatus: TextView
     private lateinit var tvLocationStatus: TextView
+    private lateinit var tvLocationWarning: TextView
     private lateinit var tvBatteryStatus: TextView
     private lateinit var tvAuthStatus: TextView
     private lateinit var tvPendingCount: TextView
     private lateinit var tvWatchedAppsSummary: TextView
     private lateinit var btnOpenDashboard: Button
     private lateinit var btnAuthAction: Button
+    private lateinit var btnCheckUpdate: Button
+    private var pendingApkInstall: File? = null
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -61,12 +67,16 @@ class SetupActivity : AppCompatActivity() {
 
         tvNotiStatus = findViewById(R.id.tvNotiStatus)
         tvLocationStatus = findViewById(R.id.tvLocationStatus)
+        tvLocationWarning = findViewById(R.id.tvLocationWarning)
         tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
         tvAuthStatus = findViewById(R.id.tvAuthStatus)
         tvPendingCount = findViewById(R.id.tvPendingCount)
         tvWatchedAppsSummary = findViewById(R.id.tvWatchedAppsSummary)
         btnOpenDashboard = findViewById(R.id.btnOpenDashboard)
         btnAuthAction = findViewById(R.id.btnAuthAction)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+
+        executor.execute { AppUpdateChecker.cleanupOldApksSync(this) }
 
         findViewById<TextView>(R.id.tvSetupVersion).text = "v${BuildConfig.VERSION_NAME}"
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
@@ -134,6 +144,10 @@ class SetupActivity : AppCompatActivity() {
             }
         }
 
+        btnCheckUpdate.setOnClickListener {
+            checkForUpdates()
+        }
+
         findViewById<Button>(R.id.btnAdvancedServer).setOnClickListener {
             showAdvancedServerDialog()
         }
@@ -142,6 +156,11 @@ class SetupActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatusBadges()
+        val apkToInstall = pendingApkInstall
+        if (apkToInstall != null && apkToInstall.exists() && packageManager.canRequestPackageInstalls()) {
+            pendingApkInstall = null
+            AppUpdateChecker.installApk(this, apkToInstall)
+        }
     }
 
     private fun performLogout() {
@@ -209,6 +228,12 @@ class SetupActivity : AppCompatActivity() {
             else -> "CHƯA CẤP"
         }
         applyBadgeStyle(tvLocationStatus, hasFine && hasBg, locText, locText)
+        tvLocationWarning.visibility = if (hasFine && hasBg) View.GONE else View.VISIBLE
+        if (!hasFine) {
+            tvLocationWarning.text = "⚠️ Chưa cấp quyền vị trí. App sẽ không thể lưu tọa độ và địa chỉ nơi thanh toán."
+        } else if (!hasBg) {
+            tvLocationWarning.text = "⚠️ Quyền vị trí hiện chỉ ở mức \"Khi dùng ứng dụng\". Vui lòng bấm Cấp quyền → chọn \"Cho phép mọi lúc\" để lưu được địa điểm khi tắt màn hình."
+        }
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
@@ -404,6 +429,111 @@ class SetupActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun checkForUpdates() {
+        btnCheckUpdate.isEnabled = false
+        btnCheckUpdate.text = "Đang kiểm tra..."
+        executor.execute {
+            val result = AppUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                btnCheckUpdate.isEnabled = true
+                btnCheckUpdate.text = "Kiểm tra cập nhật"
+                result.onSuccess { release ->
+                    if (release == null) {
+                        Toast.makeText(
+                            this,
+                            "Bạn đang dùng phiên bản mới nhất (v${BuildConfig.VERSION_NAME})",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        showUpdateAvailableDialog(release)
+                    }
+                }.onFailure { err ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Không kiểm tra được cập nhật")
+                        .setMessage(err.message ?: "Lỗi kết nối GitHub Releases")
+                        .setPositiveButton("Mở trang tải") { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateChecker.RELEASES_PAGE_URL)))
+                        }
+                        .setNegativeButton("Đóng", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun showUpdateAvailableDialog(release: AppReleaseInfo) {
+        val sizeMb = if (release.sizeBytes > 0) {
+            String.format("%.1f MB", release.sizeBytes / (1024.0 * 1024.0))
+        } else {
+            "Không rõ dung lượng"
+        }
+        val notes = release.releaseNotes.ifBlank { "Cập nhật tính năng và sửa lỗi mới." }
+        val message = "Phiên bản mới: v${release.versionName} ($sizeMb)\n" +
+            "Hiện tại: v${BuildConfig.VERSION_NAME}\n\n$notes"
+
+        AlertDialog.Builder(this)
+            .setTitle("Có bản cập nhật mới!")
+            .setMessage(message)
+            .setPositiveButton("Tải về & Cài đặt") { _, _ ->
+                startApkDownload(release)
+            }
+            .setNeutralButton("Mở GitHub") { _, _ ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
+    }
+
+    private fun startApkDownload(release: AppReleaseInfo) {
+        val statusView = TextView(this).apply {
+            setPadding(48, 32, 48, 16)
+            text = "Đang tải ${release.assetName}... 0%"
+            textSize = 14f
+        }
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Đang tải bản cập nhật")
+            .setView(statusView)
+            .setCancelable(false)
+            .show()
+
+        executor.execute {
+            val downloadResult = AppUpdateChecker.downloadApk(
+                context = this,
+                downloadUrl = release.downloadUrl,
+                fileName = release.assetName
+            ) { pct ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        statusView.text = "Đang tải ${release.assetName}... $pct%"
+                    }
+                }
+            }
+
+            runOnUiThread {
+                progressDialog.dismiss()
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                downloadResult.onSuccess { apkFile ->
+                    val started = AppUpdateChecker.installApk(this, apkFile)
+                    if (!started) {
+                        pendingApkInstall = apkFile
+                        Toast.makeText(
+                            this,
+                            "Vui lòng bật quyền cài đặt ứng dụng không xác định rồi quay lại",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this,
+                        err.message ?: "Tải APK thất bại",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
