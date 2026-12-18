@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome wallet silhouette for Android 13+ themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,31 L67,31 C70.31,31 73,33.69 73,37 L73,38 L35,38 C33.9,38 33,38.4 33,38.4 L33,35 C33,32.79 34.79,31 37,31 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M35,38 L73,38 C76.31,38 79,40.69 79,44 L79,49 L62,49 C57.58,49 54,52.58 54,57 C54,61.42 57.58,65 62,65 L79,65 L79,70 C79,73.31 76.31,76 73,76 L35,76 C31.69,76 29,73.31 29,70 L29,44 C29,40.69 31.69,38 35,38 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,53.5 A3.5,3.5 0 1,0 62,60.5 A3.5,3.5 0 1,0 62,53.5 Z" />
+</vector>
