@@ -24,95 +24,134 @@ class SyncTransactionsWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val prefs = SecurePrefs(applicationContext)
-        val deviceToken = prefs.deviceToken
-        val serverBase = prefs.serverBaseUrl
-        if (deviceToken.isBlank() || serverBase.isBlank()) {
-            return Result.failure()
-        }
-
-        val db = PendingTxDbHelper.getInstance(applicationContext)
-        val pending = db.listPending(limit = 50, maxRetries = MAX_RETRIES)
-        if (pending.isEmpty()) {
-            return Result.success()
-        }
-
-        var hasTransientFailure = false
-
-        for (tx in pending) {
-            val resolvedPlaceName = if (tx.latitude != null && tx.longitude != null) {
-                LocationAddressHelper.resolveAddress(applicationContext, tx.latitude, tx.longitude)
-            } else {
-                null
-            }
-
-            val json = JSONObject().apply {
-                put("packageName", tx.packageName)
-                if (!tx.sourceCode.isNullOrBlank()) put("sourceCode", tx.sourceCode)
-                put("title", tx.title)
-                put("body", tx.body)
-                if (tx.latitude != null) put("latitude", tx.latitude)
-                if (tx.longitude != null) put("longitude", tx.longitude)
-                if (!resolvedPlaceName.isNullOrBlank()) put("placeName", resolvedPlaceName)
-                put("occurredAtMs", tx.occurredAtMs)
-            }
-            val rawBody = json.toString()
-
-            val statusCode = postIngest("$serverBase/api/ingest", deviceToken, rawBody)
-            when {
-                statusCode in 200..299 -> {
-                    // Delete immediately once accepted/deduplicated/ignored by server
-                    db.deleteById(tx.id)
-                }
-                statusCode == 400 -> {
-                    // Malformed payload will never succeed on retry
-                    db.deleteById(tx.id)
-                }
-                statusCode == 401 || statusCode == 403 -> {
-                    // Revoked or invalid device token — stop retrying until user signs in again
-                    return Result.failure()
-                }
-                else -> {
-                    db.incrementRetry(tx.id)
-                    hasTransientFailure = true
-                }
-            }
-        }
-
-        return if (hasTransientFailure) Result.retry() else Result.success()
-    }
-
-    private fun postIngest(
-        endpoint: String,
-        deviceToken: String,
-        rawBody: String
-    ): Int {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL(endpoint)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 15_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Authorization", "Bearer $deviceToken")
-            }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(rawBody)
-                writer.flush()
-            }
-            conn.responseCode
-        } catch (_: Exception) {
-            -1
-        } finally {
-            conn?.disconnect()
+        val summary = syncPendingBlocking(applicationContext, resetRetries = false)
+        return when {
+            summary.notConfigured || summary.authError -> Result.failure()
+            summary.hasTransientFailure -> Result.retry()
+            else -> Result.success()
         }
     }
+
+    data class SyncSummary(
+        val syncedCount: Int = 0,
+        val remainingCount: Int = 0,
+        val hasTransientFailure: Boolean = false,
+        val authError: Boolean = false,
+        val notConfigured: Boolean = false,
+        val lastErrorStatus: Int? = null
+    )
 
     companion object {
         private const val UNIQUE_WORK_NAME = "sync_pending_transactions"
         private const val MAX_RETRIES = 10
+
+        fun syncPendingBlocking(context: Context, resetRetries: Boolean = false): SyncSummary {
+            val prefs = SecurePrefs(context)
+            val deviceToken = prefs.deviceToken
+            val serverBase = prefs.serverBaseUrl
+            if (deviceToken.isBlank() || serverBase.isBlank()) {
+                return SyncSummary(
+                    remainingCount = PendingTxDbHelper.getInstance(context).countPending(),
+                    notConfigured = true
+                )
+            }
+
+            val db = PendingTxDbHelper.getInstance(context)
+            if (resetRetries) {
+                db.resetAllRetries()
+            }
+            val pending = db.listPending(limit = 50, maxRetries = MAX_RETRIES)
+            if (pending.isEmpty()) {
+                return SyncSummary(remainingCount = db.countPending())
+            }
+
+            var syncedCount = 0
+            var hasTransientFailure = false
+            var lastErrorStatus: Int? = null
+
+            for (tx in pending) {
+                val resolvedPlaceName = if (tx.latitude != null && tx.longitude != null) {
+                    LocationAddressHelper.resolveAddress(context, tx.latitude, tx.longitude)
+                } else {
+                    null
+                }
+
+                val json = JSONObject().apply {
+                    put("packageName", tx.packageName)
+                    if (!tx.sourceCode.isNullOrBlank()) put("sourceCode", tx.sourceCode)
+                    put("title", tx.title)
+                    put("body", tx.body)
+                    if (tx.latitude != null) put("latitude", tx.latitude)
+                    if (tx.longitude != null) put("longitude", tx.longitude)
+                    if (!resolvedPlaceName.isNullOrBlank()) put("placeName", resolvedPlaceName)
+                    put("occurredAtMs", tx.occurredAtMs)
+                }
+                val rawBody = json.toString()
+
+                val statusCode = postIngest("$serverBase/api/ingest", deviceToken, rawBody)
+                when {
+                    statusCode in 200..299 -> {
+                        // Delete immediately once accepted/deduplicated/ignored by server
+                        db.deleteById(tx.id)
+                        syncedCount++
+                    }
+                    statusCode == 400 -> {
+                        // Malformed payload will never succeed on retry
+                        db.deleteById(tx.id)
+                        syncedCount++
+                    }
+                    statusCode == 401 || statusCode == 403 -> {
+                        // Revoked or invalid device token — stop retrying until user signs in again
+                        return SyncSummary(
+                            syncedCount = syncedCount,
+                            remainingCount = db.countPending(),
+                            authError = true,
+                            lastErrorStatus = statusCode
+                        )
+                    }
+                    else -> {
+                        db.incrementRetry(tx.id)
+                        hasTransientFailure = true
+                        lastErrorStatus = statusCode
+                    }
+                }
+            }
+
+            return SyncSummary(
+                syncedCount = syncedCount,
+                remainingCount = db.countPending(),
+                hasTransientFailure = hasTransientFailure,
+                lastErrorStatus = lastErrorStatus
+            )
+        }
+
+        private fun postIngest(
+            endpoint: String,
+            deviceToken: String,
+            rawBody: String
+        ): Int {
+            var conn: HttpURLConnection? = null
+            return try {
+                val url = URL(endpoint)
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Authorization", "Bearer $deviceToken")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(rawBody)
+                    writer.flush()
+                }
+                conn.responseCode
+            } catch (_: Exception) {
+                -1
+            } finally {
+                conn?.disconnect()
+            }
+        }
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()

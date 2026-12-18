@@ -34,6 +34,7 @@ import com.minhtu.moneymanagement.security.BackendClient
 import com.minhtu.moneymanagement.security.SecurePrefs
 import com.minhtu.moneymanagement.update.AppReleaseInfo
 import com.minhtu.moneymanagement.update.AppUpdateChecker
+import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -49,9 +50,13 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var tvAuthStatus: TextView
     private lateinit var tvPendingCount: TextView
     private lateinit var tvWatchedAppsSummary: TextView
+    private lateinit var btnNotiAccess: Button
+    private lateinit var btnLocationPerm: Button
+    private lateinit var btnBatteryOpt: Button
     private lateinit var btnOpenDashboard: Button
     private lateinit var btnAuthAction: Button
     private lateinit var btnCheckUpdate: Button
+    private lateinit var btnSyncNow: Button
     private var pendingApkInstall: File? = null
 
     private val locationPermissionLauncher =
@@ -72,20 +77,24 @@ class SetupActivity : AppCompatActivity() {
         tvAuthStatus = findViewById(R.id.tvAuthStatus)
         tvPendingCount = findViewById(R.id.tvPendingCount)
         tvWatchedAppsSummary = findViewById(R.id.tvWatchedAppsSummary)
+        btnNotiAccess = findViewById(R.id.btnNotiAccess)
+        btnLocationPerm = findViewById(R.id.btnLocationPerm)
+        btnBatteryOpt = findViewById(R.id.btnBatteryOpt)
         btnOpenDashboard = findViewById(R.id.btnOpenDashboard)
         btnAuthAction = findViewById(R.id.btnAuthAction)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        btnSyncNow = findViewById(R.id.btnSyncNow)
 
         executor.execute { AppUpdateChecker.cleanupOldApksSync(this) }
 
         findViewById<TextView>(R.id.tvSetupVersion).text = "v${BuildConfig.VERSION_NAME}"
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
 
-        findViewById<Button>(R.id.btnNotiAccess).setOnClickListener {
+        btnNotiAccess.setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
 
-        findViewById<Button>(R.id.btnLocationPerm).setOnClickListener {
+        btnLocationPerm.setOnClickListener {
             val hasFine = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.ACCESS_FINE_LOCATION
@@ -123,11 +132,15 @@ class SetupActivity : AppCompatActivity() {
             showWatchedAppsPickerDialog()
         }
 
-        findViewById<Button>(R.id.btnBatteryOpt).setOnClickListener {
+        btnBatteryOpt.setOnClickListener {
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                 data = Uri.parse("package:$packageName")
             }
             startActivity(intent)
+        }
+
+        btnSyncNow.setOnClickListener {
+            triggerManualSync()
         }
 
         btnOpenDashboard.setOnClickListener {
@@ -160,6 +173,33 @@ class SetupActivity : AppCompatActivity() {
         if (apkToInstall != null && apkToInstall.exists() && packageManager.canRequestPackageInstalls()) {
             pendingApkInstall = null
             AppUpdateChecker.installApk(this, apkToInstall)
+        }
+    }
+
+    private fun triggerManualSync() {
+        btnSyncNow.isEnabled = false
+        btnSyncNow.text = "Đang đồng bộ..."
+        executor.execute {
+            val summary = SyncTransactionsWorker.syncPendingBlocking(this, resetRetries = true)
+            runOnUiThread {
+                btnSyncNow.isEnabled = true
+                btnSyncNow.text = "Đồng bộ ngay"
+                refreshStatusBadges()
+
+                val msg = when {
+                    summary.notConfigured ->
+                        "Chưa đăng nhập hoặc thiếu Server URL"
+                    summary.authError ->
+                        "Phiên đăng nhập hết hạn (${summary.lastErrorStatus}), vui lòng đăng nhập lại"
+                    summary.hasTransientFailure ->
+                        "Đã đồng bộ ${summary.syncedCount} giao dịch, còn ${summary.remainingCount} giao dịch lỗi mạng/server (${summary.lastErrorStatus})"
+                    summary.syncedCount > 0 ->
+                        "Đã đồng bộ ${summary.syncedCount} giao dịch lên server"
+                    else ->
+                        "Không có giao dịch nào cần đồng bộ"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -209,6 +249,7 @@ class SetupActivity : AppCompatActivity() {
         val notiEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
             .contains(packageName)
         applyBadgeStyle(tvNotiStatus, notiEnabled, "ĐÃ BẬT", "CHƯA BẬT")
+        btnNotiAccess.visibility = if (notiEnabled) View.GONE else View.VISIBLE
 
         val hasFine = ContextCompat.checkSelfPermission(
             this,
@@ -228,6 +269,7 @@ class SetupActivity : AppCompatActivity() {
             else -> "CHƯA CẤP"
         }
         applyBadgeStyle(tvLocationStatus, hasFine && hasBg, locText, locText)
+        btnLocationPerm.visibility = if (hasFine && hasBg) View.GONE else View.VISIBLE
         tvLocationWarning.visibility = if (hasFine && hasBg) View.GONE else View.VISIBLE
         if (!hasFine) {
             tvLocationWarning.text = "⚠️ Chưa cấp quyền vị trí. App sẽ không thể lưu tọa độ và địa chỉ nơi thanh toán."
@@ -238,6 +280,7 @@ class SetupActivity : AppCompatActivity() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
         applyBadgeStyle(tvBatteryStatus, ignoringBattery, "ĐÃ TỐI ƯU", "CẦN TẮT")
+        btnBatteryOpt.visibility = if (ignoringBattery) View.GONE else View.VISIBLE
 
         val loggedIn = prefs.isConfigured()
         tvAuthStatus.text = if (loggedIn) {
@@ -249,7 +292,12 @@ class SetupActivity : AppCompatActivity() {
         btnAuthAction.text = if (loggedIn) "Đăng xuất" else "Quay lại Đăng nhập"
 
         val pending = PendingTxDbHelper.getInstance(this).countPending()
-        tvPendingCount.text = "Hàng đợi offline SQLite: $pending giao dịch"
+        tvPendingCount.text = if (pending > 0) {
+            "Đang chờ đồng bộ: $pending giao dịch trong hàng đợi SQLite"
+        } else {
+            "Đã đồng bộ tất cả giao dịch (hàng đợi trống)"
+        }
+        btnSyncNow.visibility = if (pending > 0) View.VISIBLE else View.GONE
 
         val watched = prefs.getWatchedPackageMap()
         val summaryText = watched.entries

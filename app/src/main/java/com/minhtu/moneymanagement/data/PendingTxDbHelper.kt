@@ -119,6 +119,10 @@ class PendingTxDbHelper private constructor(context: Context) :
         )
     }
 
+    fun resetAllRetries() {
+        writableDatabase.execSQL("UPDATE $TABLE_NAME SET retry_count = 0")
+    }
+
     fun countPending(): Int {
         val cursor = readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_NAME", null)
         cursor.use { c ->

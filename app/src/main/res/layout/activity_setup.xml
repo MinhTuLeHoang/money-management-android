@@ -27,30 +27,15 @@
                 android:padding="8dp"
                 android:src="@drawable/ic_arrow_back" />
 
-            <LinearLayout
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Cài đặt Android"
-                    android:textColor="#0F172A"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvPendingCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Hàng đợi offline SQLite: 0 giao dịch"
-                    android:textColor="#64748B"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                android:text="Cài đặt Android"
+                android:textColor="#0F172A"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvSetupVersion"
@@ -355,6 +340,42 @@
                 android:layout_marginTop="4dp"
                 android:text="Cài đặt nâng cao (Server URL)"
                 android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Card 4: Offline Sync Queue -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Đồng bộ ngoại tuyến"
+                android:textColor="#0F172A"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvPendingCount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Hàng đợi offline SQLite: 0 giao dịch"
+                android:textColor="#475569"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnSyncNow"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Đồng bộ ngay"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>
