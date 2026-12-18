@@ -26,6 +26,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.minhtu.moneymanagement.BuildConfig
 import com.minhtu.moneymanagement.R
 import com.minhtu.moneymanagement.security.BackendClient
@@ -255,6 +257,59 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(this@MainActivity, SetupActivity::class.java))
             }
         }
+
+        @JavascriptInterface
+        fun requestCurrentLocation() {
+            runOnUiThread {
+                val hasFine = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                val hasCoarse = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+
+                if (!hasFine && !hasCoarse) {
+                    dispatchLocationToWeb(null, null, "Chưa cấp quyền vị trí cho ứng dụng.")
+                    return@runOnUiThread
+                }
+
+                val client = LocationServices.getFusedLocationProviderClient(this@MainActivity)
+                val priority = if (hasFine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                client.getCurrentLocation(priority, null)
+                    .addOnSuccessListener { loc ->
+                        if (loc != null) {
+                            dispatchLocationToWeb(loc.latitude, loc.longitude, null)
+                        } else {
+                            client.lastLocation
+                                .addOnSuccessListener { last ->
+                                    if (last != null) {
+                                        dispatchLocationToWeb(last.latitude, last.longitude, null)
+                                    } else {
+                                        dispatchLocationToWeb(null, null, "Không lấy được tín hiệu GPS từ thiết bị.")
+                                    }
+                                }
+                                .addOnFailureListener { e ->
+                                    dispatchLocationToWeb(null, null, e.message ?: "Lỗi GPS")
+                                }
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        dispatchLocationToWeb(null, null, e.message ?: "Lỗi GPS")
+                    }
+            }
+        }
+    }
+
+    private fun dispatchLocationToWeb(latitude: Double?, longitude: Double?, error: String?) {
+        val latJs = latitude?.toString() ?: "null"
+        val lngJs = longitude?.toString() ?: "null"
+        val errJs = if (error != null) JSONObject.quote(error) else "null"
+        webView.evaluateJavascript(
+            "window.__onAndroidLocation && window.__onAndroidLocation($latJs, $lngJs, $errJs);",
+            null
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled")
