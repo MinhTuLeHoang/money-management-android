@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
+import com.minhtu.moneymanagement.location.LocationAddressHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -39,6 +40,12 @@ class SyncTransactionsWorker(
         var hasTransientFailure = false
 
         for (tx in pending) {
+            val resolvedPlaceName = if (tx.latitude != null && tx.longitude != null) {
+                LocationAddressHelper.resolveAddress(applicationContext, tx.latitude, tx.longitude)
+            } else {
+                null
+            }
+
             val json = JSONObject().apply {
                 put("packageName", tx.packageName)
                 if (!tx.sourceCode.isNullOrBlank()) put("sourceCode", tx.sourceCode)
@@ -46,6 +53,7 @@ class SyncTransactionsWorker(
                 put("body", tx.body)
                 if (tx.latitude != null) put("latitude", tx.latitude)
                 if (tx.longitude != null) put("longitude", tx.longitude)
+                if (!resolvedPlaceName.isNullOrBlank()) put("placeName", resolvedPlaceName)
                 put("occurredAtMs", tx.occurredAtMs)
             }
             val rawBody = json.toString()

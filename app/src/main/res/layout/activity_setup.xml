@@ -190,6 +190,18 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/tvLocationWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_badge_warn"
+                android:padding="10dp"
+                android:text="⚠️ Chưa cấp quyền vị trí &quot;Cho phép mọi lúc&quot;. Khi tắt màn hình hoặc dùng app khác, Android có thể chặn lưu tọa độ và địa chỉ giao dịch."
+                android:textColor="#92400E"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
@@ -325,6 +337,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:text="Đăng xuất" />
+
+            <Button
+                android:id="@+id/btnCheckUpdate"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Kiểm tra cập nhật" />
 
             <Button
                 android:id="@+id/btnAdvancedServer"
