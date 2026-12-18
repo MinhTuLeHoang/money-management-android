@@ -57,6 +57,8 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var btnAuthAction: Button
     private lateinit var btnCheckUpdate: Button
     private lateinit var btnSyncNow: Button
+    private lateinit var btnClearQueue: Button
+    private lateinit var offlineActionsRow: LinearLayout
     private var pendingApkInstall: File? = null
 
     private val locationPermissionLauncher =
@@ -84,6 +86,8 @@ class SetupActivity : AppCompatActivity() {
         btnAuthAction = findViewById(R.id.btnAuthAction)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         btnSyncNow = findViewById(R.id.btnSyncNow)
+        btnClearQueue = findViewById(R.id.btnClearQueue)
+        offlineActionsRow = findViewById(R.id.offlineActionsRow)
 
         executor.execute { AppUpdateChecker.cleanupOldApksSync(this) }
 
@@ -141,6 +145,19 @@ class SetupActivity : AppCompatActivity() {
 
         btnSyncNow.setOnClickListener {
             triggerManualSync()
+        }
+
+        btnClearQueue.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Xoá hàng đợi offline?")
+                .setMessage("Thao tác này sẽ xoá toàn bộ giao dịch đang chờ đồng bộ trong SQLite trên máy.")
+                .setPositiveButton("Xoá hết") { _, _ ->
+                    PendingTxDbHelper.getInstance(this).clearAll()
+                    refreshStatusBadges()
+                    Toast.makeText(this, "Đã xoá hàng đợi offline", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Huỷ", null)
+                .show()
         }
 
         btnOpenDashboard.setOnClickListener {
@@ -297,7 +314,7 @@ class SetupActivity : AppCompatActivity() {
         } else {
             "Đã đồng bộ tất cả giao dịch (hàng đợi trống)"
         }
-        btnSyncNow.visibility = if (pending > 0) View.VISIBLE else View.GONE
+        offlineActionsRow.visibility = if (pending > 0) View.VISIBLE else View.GONE
 
         val watched = prefs.getWatchedPackageMap()
         val summaryText = watched.entries
