@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Money Manager</string>
     <string name="notification_listener_label">Money Manager Transaction Reader</string>
+    <string name="budget_widget_label">Ngân sách tháng (%)</string>
+    <string name="budget_widget_description">Theo dõi % ngân sách chi tiêu tháng và mức dự kiến theo thời gian (ẩn số tiền)</string>
+    <string name="zalopay_qr_widget_label">Quét QR ZaloPay</string>
+    <string name="zalopay_qr_widget_description">Mở nhanh quét QR ZaloPay và tự động lưu vị trí GPS</string>
 </resources>
