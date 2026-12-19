@@ -17,8 +17,8 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/ic_launcher_lavender_mist"
+        android:roundIcon="@mipmap/ic_launcher_lavender_mist_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.MoneyManagement"
@@ -30,10 +30,6 @@
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -43,6 +39,62 @@
                     android:scheme="moneymanager" />
             </intent-filter>
         </activity>
+
+        <activity-alias
+            android:name=".ui.MainActivityLavenderMist"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_lavender_mist"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_lavender_mist_round"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.MainActivityBlushPetal"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_blush_petal"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_blush_petal_round"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.MainActivityWarmMocha"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_warm_mocha"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_warm_mocha_round"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.MainActivityEditorialSlate"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_editorial_slate"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_editorial_slate_round"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".ui.SetupActivity"

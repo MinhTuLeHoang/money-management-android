@@ -19,6 +19,8 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -44,6 +46,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var landingContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var tvLoading: TextView
+    private lateinit var progressLoading: ProgressBar
+    private lateinit var ivHeroBg: ImageView
+    private lateinit var ivHeroFg: ImageView
     private lateinit var btnRetryAuth: Button
     private lateinit var btnLandingLogin: Button
     private lateinit var tvLandingStatus: TextView
@@ -64,7 +69,11 @@ class MainActivity : AppCompatActivity() {
         landingContainer = findViewById(R.id.landingContainer)
         webView = findViewById(R.id.webView)
         tvLoading = findViewById(R.id.tvLoading)
+        progressLoading = findViewById(R.id.progressLoading)
+        ivHeroBg = findViewById(R.id.ivHeroBg)
+        ivHeroFg = findViewById(R.id.ivHeroFg)
         btnRetryAuth = findViewById(R.id.btnRetryAuth)
+        applyHeroThemeIcon()
         btnLandingLogin = findViewById(R.id.btnLandingLogin)
         tvLandingStatus = findViewById(R.id.tvLandingStatus)
         tvAppVersion = findViewById(R.id.tvAppVersion)
@@ -73,6 +82,8 @@ class MainActivity : AppCompatActivity() {
 
         btnRetryAuth.setOnClickListener {
             btnRetryAuth.visibility = View.GONE
+            progressLoading.visibility = View.VISIBLE
+            tvLoading.text = "Đang chờ xác thực sinh trắc học..."
             promptBiometricGate()
         }
 
@@ -205,6 +216,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    progressLoading.visibility = View.GONE
                     tvLoading.text = "Xác thực sinh trắc học thất bại: $errString"
                     btnRetryAuth.visibility = View.VISIBLE
                 }
@@ -221,6 +233,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadDashboardWithOneTimeTicket() {
+        progressLoading.visibility = View.VISIBLE
         tvLoading.text = "Đang kết nối phiên làm việc..."
         executor.execute {
             try {
@@ -243,6 +256,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    progressLoading.visibility = View.GONE
                     tvLoading.text = "Lỗi kết nối: ${e.message}"
                     btnRetryAuth.visibility = View.VISIBLE
                 }
@@ -255,6 +269,13 @@ class MainActivity : AppCompatActivity() {
         fun openSettings() {
             runOnUiThread {
                 startActivity(Intent(this@MainActivity, SetupActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
+        fun setTheme(theme: String?) {
+            runOnUiThread {
+                AppIconManager.applyThemeIcon(this@MainActivity, theme)
             }
         }
 
@@ -379,10 +400,43 @@ class MainActivity : AppCompatActivity() {
                     """.trimIndent()
                     webView.evaluateJavascript(js, null)
                 }
+                val themeSyncJs = """
+                    (function() {
+                        try {
+                            var notify = function() {
+                                var t = document.documentElement.getAttribute('data-theme') || localStorage.getItem('mm:theme');
+                                if (t && window.MoneyManagerAndroid && typeof window.MoneyManagerAndroid.setTheme === 'function') {
+                                    window.MoneyManagerAndroid.setTheme(t);
+                                }
+                            };
+                            notify();
+                            if (!window.__mmThemeObserverInstalled && typeof MutationObserver !== 'undefined') {
+                                window.__mmThemeObserverInstalled = true;
+                                new MutationObserver(notify).observe(document.documentElement, {
+                                    attributes: true,
+                                    attributeFilter: ['data-theme']
+                                });
+                            }
+                        } catch (e) {}
+                    })();
+                """.trimIndent()
+                webView.evaluateJavascript(themeSyncJs, null)
+
                 tvLoading.visibility = View.GONE
                 webView.visibility = View.VISIBLE
             }
         }
+    }
+
+    private fun applyHeroThemeIcon() {
+        val (bgRes, fgRes) = when (AppIconManager.getActiveTheme(this)) {
+            "blush-petal" -> R.drawable.ic_launcher_blush_petal_background to R.drawable.ic_launcher_blush_petal_foreground
+            "warm-mocha" -> R.drawable.ic_launcher_warm_mocha_background to R.drawable.ic_launcher_warm_mocha_foreground
+            "editorial-slate" -> R.drawable.ic_launcher_editorial_slate_background to R.drawable.ic_launcher_editorial_slate_foreground
+            else -> R.drawable.ic_launcher_lavender_mist_background to R.drawable.ic_launcher_lavender_mist_foreground
+        }
+        ivHeroBg.setImageResource(bgRes)
+        ivHeroFg.setImageResource(fgRes)
     }
 
     override fun onDestroy() {
