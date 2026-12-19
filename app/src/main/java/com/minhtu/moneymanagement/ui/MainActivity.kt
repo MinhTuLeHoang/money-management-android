@@ -233,6 +233,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadDashboardWithOneTimeTicket() {
+        val existingCookies = CookieManager.getInstance().getCookie(prefs.serverBaseUrl).orEmpty()
+        if (existingCookies.contains("mm_session=")) {
+            progressLoading.visibility = View.VISIBLE
+            tvLoading.text = "Đang mở bảng điều khiển..."
+            webView.loadUrl(prefs.serverBaseUrl)
+            return
+        }
+
         progressLoading.visibility = View.VISIBLE
         tvLoading.text = "Đang kết nối phiên làm việc..."
         executor.execute {
@@ -276,6 +284,38 @@ class MainActivity : AppCompatActivity() {
         fun setTheme(theme: String?) {
             runOnUiThread {
                 AppIconManager.applyThemeIcon(this@MainActivity, theme)
+            }
+        }
+
+        @JavascriptInterface
+        fun refreshWebSession() {
+            executor.execute {
+                try {
+                    val ticket = BackendClient.requestWebViewTicket(
+                        prefs.serverBaseUrl,
+                        prefs.deviceToken
+                    )
+                    val quotedTicket = JSONObject.quote(ticket)
+                    runOnUiThread {
+                        webView.evaluateJavascript(
+                            "window.__exchangeWebViewTicket && window.__exchangeWebViewTicket($quotedTicket);",
+                            null
+                        )
+                    }
+                } catch (_: UnauthorizedDeviceException) {
+                    prefs.clearAuthTokens()
+                    runOnUiThread {
+                        biometricStarted = false
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        syncUiState()
+                    }
+                } catch (_: Exception) {
+                    // Network failure; keep current state
+                }
             }
         }
 
