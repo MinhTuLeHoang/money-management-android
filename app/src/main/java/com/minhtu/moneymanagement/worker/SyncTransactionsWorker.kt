@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
 import com.minhtu.moneymanagement.location.LocationAddressHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
+import com.minhtu.moneymanagement.widget.BudgetWidgetWorker
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -115,6 +116,10 @@ class SyncTransactionsWorker(
                         lastErrorStatus = statusCode
                     }
                 }
+            }
+
+            if (syncedCount > 0) {
+                BudgetWidgetWorker.enqueueImmediate(context)
             }
 
             return SyncSummary(
