@@ -121,9 +121,12 @@ class SetupActivity : AppCompatActivity() {
             ) {
                 AlertDialog.Builder(this)
                     .setTitle("Cho phép vị trí chạy nền")
-                    .setMessage("Để gắn địa điểm GPS khi nhận thông báo lúc tắt màn hình, vui lòng chọn \"Cho phép mọi lúc\" (Allow all the time).")
+                    .setMessage("Để gắn địa điểm GPS khi nhận thông báo lúc tắt màn hình, hãy vào Quyền → Vị trí → chọn \"Cho phép mọi lúc\" (Allow all the time).")
                     .setPositiveButton("Mở Cài Đặt") { _, _ ->
-                        locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", packageName, null)
+                        }
+                        startActivity(intent)
                     }
                     .setNegativeButton("Để sau", null)
                     .show()
