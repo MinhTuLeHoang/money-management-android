@@ -100,6 +100,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btnOpenSetup).setOnClickListener {
             startActivity(Intent(this, SetupActivity::class.java))
         }
+        findViewById<ImageButton>(R.id.btnOpenSetupLoading).setOnClickListener {
+            startActivity(Intent(this, SetupActivity::class.java))
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
