@@ -12,6 +12,7 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SecurePrefs
     private lateinit var authContainer: FrameLayout
+    private lateinit var loadingContainer: FrameLayout
     private lateinit var landingContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var tvLoading: TextView
@@ -59,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private var ticketInjected = false
     private var webViewConfigured = false
     private var biometricStarted = false
+    private var pageLoadFailed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +69,7 @@ class MainActivity : AppCompatActivity() {
 
         prefs = SecurePrefs(this)
         authContainer = findViewById(R.id.authContainer)
+        loadingContainer = findViewById(R.id.loadingContainer)
         landingContainer = findViewById(R.id.landingContainer)
         webView = findViewById(R.id.webView)
         tvLoading = findViewById(R.id.tvLoading)
@@ -82,7 +86,9 @@ class MainActivity : AppCompatActivity() {
 
         btnRetryAuth.setOnClickListener {
             btnRetryAuth.visibility = View.GONE
+            loadingContainer.visibility = View.VISIBLE
             progressLoading.visibility = View.VISIBLE
+            tvLoading.visibility = View.VISIBLE
             tvLoading.text = "Đang chờ xác thực sinh trắc học..."
             promptBiometricGate()
         }
@@ -233,15 +239,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadDashboardWithOneTimeTicket() {
+        pageLoadFailed = false
         val existingCookies = CookieManager.getInstance().getCookie(prefs.serverBaseUrl).orEmpty()
         if (existingCookies.contains("mm_session=")) {
+            loadingContainer.visibility = View.VISIBLE
             progressLoading.visibility = View.VISIBLE
+            tvLoading.visibility = View.VISIBLE
             tvLoading.text = "Đang mở bảng điều khiển..."
             webView.loadUrl(prefs.serverBaseUrl)
             return
         }
 
+        loadingContainer.visibility = View.VISIBLE
         progressLoading.visibility = View.VISIBLE
+        tvLoading.visibility = View.VISIBLE
         tvLoading.text = "Đang kết nối phiên làm việc..."
         executor.execute {
             try {
@@ -423,6 +434,22 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    pageLoadFailed = true
+                    loadingContainer.visibility = View.VISIBLE
+                    progressLoading.visibility = View.GONE
+                    tvLoading.visibility = View.VISIBLE
+                    tvLoading.text = "Không tải được trang: ${error?.description ?: "Lỗi mạng"}"
+                    btnRetryAuth.visibility = View.VISIBLE
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val ticket = pendingTicket
@@ -462,8 +489,10 @@ class MainActivity : AppCompatActivity() {
                 """.trimIndent()
                 webView.evaluateJavascript(themeSyncJs, null)
 
-                tvLoading.visibility = View.GONE
-                webView.visibility = View.VISIBLE
+                if (!pageLoadFailed) {
+                    loadingContainer.visibility = View.GONE
+                    webView.visibility = View.VISIBLE
+                }
             }
         }
     }
