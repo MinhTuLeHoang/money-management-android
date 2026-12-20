@@ -49,14 +49,17 @@ class BudgetWidgetWorker(
                     it.readText()
                 }
                 BudgetWidgetPrefs.saveRawJson(applicationContext, body)
-                BudgetWidgetProvider.updateAllWidgets(applicationContext)
+                BudgetWidgetProvider.updateAllWidgets(applicationContext, isRefreshing = false)
                 Result.success()
             } else if (conn.responseCode == 401 || conn.responseCode == 403) {
+                BudgetWidgetProvider.updateAllWidgets(applicationContext, isRefreshing = false)
                 Result.failure()
             } else {
+                BudgetWidgetProvider.updateAllWidgets(applicationContext, isRefreshing = false)
                 Result.retry()
             }
         } catch (_: Exception) {
+            BudgetWidgetProvider.updateAllWidgets(applicationContext, isRefreshing = false)
             Result.retry()
         } finally {
             conn?.disconnect()
