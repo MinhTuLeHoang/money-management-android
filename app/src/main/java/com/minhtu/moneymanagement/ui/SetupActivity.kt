@@ -299,7 +299,7 @@ class SetupActivity : AppCompatActivity() {
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val ignoringBattery = pm.isIgnoringBatteryOptimizations(packageName)
-        applyBadgeStyle(tvBatteryStatus, ignoringBattery, "ĐÃ TỐI ƯU", "CẦN TẮT")
+        applyBadgeStyle(tvBatteryStatus, ignoringBattery, "ĐÃ CHO PHÉP", "CẦN THIẾT LẬP")
         btnBatteryOpt.visibility = if (ignoringBattery) View.GONE else View.VISIBLE
 
         val loggedIn = prefs.isConfigured()
