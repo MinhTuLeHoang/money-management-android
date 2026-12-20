@@ -209,7 +209,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Chạy nền (Tối ưu pin)"
+                        android:text="Cho phép chạy nền"
                         android:textColor="#1E293B"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -218,7 +218,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Tránh hệ thống tắt dịch vụ đọc thông báo"
+                        android:text="Giữ app hoạt động ổn định để không bỏ lỡ thông báo"
                         android:textColor="#64748B"
                         android:textSize="12sp" />
 
@@ -230,7 +230,7 @@
                         android:background="@drawable/bg_badge_warn"
                         android:paddingHorizontal="8dp"
                         android:paddingVertical="3dp"
-                        android:text="CẦN TẮT"
+                        android:text="CẦN THIẾT LẬP"
                         android:textColor="#92400E"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -242,7 +242,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:text="Cấu hình"
+                    android:text="Thiết lập"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
