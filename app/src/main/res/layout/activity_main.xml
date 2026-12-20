@@ -127,6 +127,16 @@
                     android:text="Thử lại"
                     android:visibility="gone" />
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnOpenSetupLoading"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_gravity="top|end"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Cài đặt"
+                android:padding="10dp"
+                android:src="@drawable/ic_settings" />
         </FrameLayout>
     </FrameLayout>
 
