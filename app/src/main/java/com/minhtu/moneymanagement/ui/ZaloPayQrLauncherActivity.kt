@@ -23,6 +23,7 @@ class ZaloPayQrLauncherActivity : Activity() {
 
     private fun openZaloPayQr() {
         val deeplinks = listOf(
+            "zalopay://launch/f/qrcode",
             "zalopay://qr",
             "zalopay://scan",
             "zalopay://launch?page=qr"
