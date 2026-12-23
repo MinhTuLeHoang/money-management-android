@@ -3,6 +3,14 @@
     <string name="notification_listener_label">Money Manager Transaction Reader</string>
     <string name="budget_widget_label">Ngân sách tháng (%)</string>
     <string name="budget_widget_description">Theo dõi % ngân sách chi tiêu tháng và mức dự kiến theo thời gian (ẩn số tiền)</string>
-    <string name="zalopay_qr_widget_label">Quét QR ZaloPay</string>
-    <string name="zalopay_qr_widget_description">Mở nhanh quét QR ZaloPay và tự động lưu vị trí GPS</string>
+    <string name="zalopay_qr_widget_label">Quét QR &amp; Tiền mặt</string>
+    <string name="zalopay_qr_widget_description">Mở nhanh quét QR ZaloPay. Kéo rộng 2x1 để thêm nút ghi chi tiền mặt kèm GPS</string>
+    <string name="widget_cash_label">Tiền mặt</string>
+    <string name="cash_quick_title">Ghi chi tiền mặt</string>
+    <string name="cash_quick_amount_hint">Số tiền (đ)</string>
+    <string name="cash_quick_desc_hint">Mô tả (VD: Cà phê, gửi xe…)</string>
+    <string name="cash_quick_submit">Lưu chi</string>
+    <string name="cash_quick_voice_prompt">Nói khoản chi (VD: Cà phê 25 nghìn)</string>
+    <string name="cash_quick_mic_cd">Nhập bằng giọng nói</string>
+    <string name="cash_quick_close_cd">Đóng</string>
 </resources>
