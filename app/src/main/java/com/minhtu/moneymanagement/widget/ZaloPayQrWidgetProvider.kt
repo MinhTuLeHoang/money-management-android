@@ -92,6 +92,11 @@ class ZaloPayQrWidgetProvider : AppWidgetProvider() {
 
             views.setViewVisibility(R.id.divider_widget_actions, if (isWide) View.VISIBLE else View.GONE)
             views.setViewVisibility(R.id.btn_widget_cash, if (isWide) View.VISIBLE else View.GONE)
+            views.setInt(
+                R.id.btn_widget_qr,
+                "setBackgroundResource",
+                if (isWide) R.drawable.widget_btn_ripple_left else R.drawable.widget_btn_ripple_full
+            )
 
             val qrLaunchIntent = Intent(context, ZaloPayQrLauncherActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
