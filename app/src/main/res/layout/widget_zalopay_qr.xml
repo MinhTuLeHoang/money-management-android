@@ -23,6 +23,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:background="@drawable/widget_btn_ripple_full"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="6dp">
@@ -59,6 +60,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:background="@drawable/widget_btn_ripple_right"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="6dp"
