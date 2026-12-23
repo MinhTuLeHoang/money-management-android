@@ -1,22 +1,13 @@
 package com.minhtu.moneymanagement.service
 
-import android.Manifest
 import android.app.Notification
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import androidx.core.content.ContextCompat
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
-import com.google.android.gms.tasks.Tasks
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
+import com.minhtu.moneymanagement.location.LocationCaptureHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
 import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 class TransactionNotificationListener : NotificationListenerService() {
 
@@ -44,7 +35,7 @@ class TransactionNotificationListener : NotificationListenerService() {
         val occurredAtMs = if (item.postTime > 0) item.postTime else System.currentTimeMillis()
 
         ioExecutor.execute {
-            val location = fetchBestEffortLocation()
+            val location = LocationCaptureHelper.fetchBestEffortLocation(applicationContext)
             val db = PendingTxDbHelper.getInstance(applicationContext)
             db.enqueue(
                 packageName = packageName,
@@ -81,66 +72,6 @@ class TransactionNotificationListener : NotificationListenerService() {
         }
 
         return null
-    }
-
-    private fun fetchBestEffortLocation(): Location? {
-        val hasFine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasFine && !hasCoarse) return null
-
-        val client = LocationServices.getFusedLocationProviderClient(this)
-        val priority = if (hasFine) {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        } else {
-            Priority.PRIORITY_LOW_POWER
-        }
-
-        // Try fresh location first; isolate try/catch so a timeout still falls back to lastLocation
-        val current = try {
-            val cts = CancellationTokenSource()
-            val currentTask = client.getCurrentLocation(priority, cts.token)
-            try {
-                Tasks.await(currentTask, 3000, TimeUnit.MILLISECONDS)
-            } finally {
-                cts.cancel()
-            }
-        } catch (_: Exception) {
-            null
-        }
-        if (current != null) return current
-
-        val fusedLast = try {
-            Tasks.await(client.lastLocation, 1500, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            null
-        }
-        if (fusedLast != null) return fusedLast
-
-        return fetchLocationManagerFallback(hasFine)
-    }
-
-    @Suppress("MissingPermission")
-    private fun fetchLocationManagerFallback(hasFine: Boolean): Location? {
-        return try {
-            val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return null
-            val providers = if (hasFine) {
-                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-            } else {
-                listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-            }
-            providers
-                .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
-                .maxByOrNull { it.time }
-        } catch (_: Exception) {
-            null
-        }
     }
 
     override fun onDestroy() {

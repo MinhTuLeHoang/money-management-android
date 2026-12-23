@@ -2,13 +2,9 @@ package com.minhtu.moneymanagement.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.location.Location
-import android.location.LocationManager
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -26,16 +22,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
-import com.google.android.gms.tasks.Tasks
 import com.minhtu.moneymanagement.R
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
+import com.minhtu.moneymanagement.location.LocationCaptureHelper
 import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * Compact floating dialog Activity launched from the 2x1 widget's Cash button.
@@ -54,12 +45,14 @@ class CashQuickInputActivity : AppCompatActivity() {
     private lateinit var pbSaving: ProgressBar
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val locationExecutor = Executors.newSingleThreadExecutor()
     private var isFormattingAmount = false
     private var isSaving = false
 
     @Volatile
     private var warmedLocation: Location? = null
-    private var locationCts: CancellationTokenSource? = null
+    @Volatile
+    private var isWarmingLocation = false
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -225,7 +218,7 @@ class CashQuickInputActivity : AppCompatActivity() {
         val occurredAtMs = System.currentTimeMillis()
 
         ioExecutor.execute {
-            val location = warmedLocation ?: fetchBestEffortLocation(appContext)
+            val location = warmedLocation ?: LocationCaptureHelper.fetchBestEffortLocation(appContext)
             val body = "-${amount}đ\nBiến động tiền mặt\nNội dung: $cleanDescription"
 
             PendingTxDbHelper.getInstance(appContext).enqueue(
@@ -255,16 +248,7 @@ class CashQuickInputActivity : AppCompatActivity() {
     }
 
     private fun refreshGpsStatusAndWarmUp() {
-        val hasFine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasFine && !hasCoarse) {
+        if (!LocationCaptureHelper.hasLocationPermission(this)) {
             tvCashHint.text = "⚠ Chưa cấp quyền vị trí (chạm để bật)"
             tvCashHint.setTextColor(Color.parseColor("#B45309"))
             tvCashHint.setOnClickListener {
@@ -278,8 +262,8 @@ class CashQuickInputActivity : AppCompatActivity() {
             return
         }
 
-        if (!isSystemLocationEnabled(this)) {
-            tvCashHint.text = "⚠ GPS đang tắt (chạm để bật)"
+        if (!LocationCaptureHelper.isSystemLocationEnabled(this)) {
+            tvCashHint.text = "⚠ Vị trí máy đang tắt (chạm để bật)"
             tvCashHint.setTextColor(Color.parseColor("#B45309"))
             tvCashHint.setOnClickListener {
                 runCatching {
@@ -291,64 +275,39 @@ class CashQuickInputActivity : AppCompatActivity() {
 
         tvCashHint.setOnClickListener(null)
         if (warmedLocation != null) {
-            tvCashHint.text = "Tự động: Chi • đã có GPS ✓"
+            tvCashHint.text = "Tự động: Chi • đã có vị trí ✓"
             tvCashHint.setTextColor(Color.parseColor("#059669"))
             return
         }
 
-        tvCashHint.text = "Tự động: Chi • đang lấy GPS..."
+        if (isWarmingLocation) return
+        isWarmingLocation = true
+
+        tvCashHint.text = "Tự động: Chi • đang lấy vị trí..."
         tvCashHint.setTextColor(Color.parseColor("#64748B"))
 
-        val client = LocationServices.getFusedLocationProviderClient(this)
-        val priority = if (hasFine) {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        } else {
-            Priority.PRIORITY_LOW_POWER
-        }
-
-        locationCts?.cancel()
-        val cts = CancellationTokenSource()
-        locationCts = cts
-
-        client.getCurrentLocation(priority, cts.token)
-            .addOnSuccessListener { loc ->
+        val appContext = applicationContext
+        locationExecutor.execute {
+            val loc = LocationCaptureHelper.fetchBestEffortLocation(appContext)
+            isWarmingLocation = false
+            if (loc != null) {
+                warmedLocation = loc
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (loc != null) {
-                    onWarmedLocationReady(loc)
+                    tvCashHint.text = "Tự động: Chi • đã có vị trí ✓"
+                    tvCashHint.setTextColor(Color.parseColor("#059669"))
                 } else {
-                    client.lastLocation.addOnSuccessListener { last ->
-                        if (last != null) {
-                            onWarmedLocationReady(last)
-                        } else if (!isFinishing && !isDestroyed && warmedLocation == null) {
-                            tvCashHint.text = "Tự động: Chi • đang chờ tín hiệu GPS..."
+                    tvCashHint.text = "⚠ Chưa lấy được vị trí (chạm xem Cài đặt)"
+                    tvCashHint.setTextColor(Color.parseColor("#B45309"))
+                    tvCashHint.setOnClickListener {
+                        runCatching {
+                            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         }
                     }
                 }
             }
-            .addOnFailureListener {
-                client.lastLocation.addOnSuccessListener { last ->
-                    if (last != null) {
-                        onWarmedLocationReady(last)
-                    }
-                }
-            }
-    }
-
-    private fun onWarmedLocationReady(loc: Location) {
-        warmedLocation = loc
-        if (!isFinishing && !isDestroyed) {
-            tvCashHint.text = "Tự động: Chi • đã có GPS ✓"
-            tvCashHint.setTextColor(Color.parseColor("#059669"))
-        }
-    }
-
-    private fun isSystemLocationEnabled(context: Context): Boolean {
-        val lm = context.getSystemService(LOCATION_SERVICE) as? LocationManager ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            lm.isLocationEnabled
-        } else {
-            @Suppress("DEPRECATION")
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         }
     }
 
@@ -361,66 +320,8 @@ class CashQuickInputActivity : AppCompatActivity() {
         pbSaving.visibility = if (saving) View.VISIBLE else View.GONE
     }
 
-    private fun fetchBestEffortLocation(context: Context): Location? {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasFine && !hasCoarse) return null
-
-        val client = LocationServices.getFusedLocationProviderClient(context)
-        val priority = if (hasFine) {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        } else {
-            Priority.PRIORITY_LOW_POWER
-        }
-
-        val current = try {
-            val cts = CancellationTokenSource()
-            val task = client.getCurrentLocation(priority, cts.token)
-            try {
-                Tasks.await(task, 3000, TimeUnit.MILLISECONDS)
-            } finally {
-                cts.cancel()
-            }
-        } catch (_: Exception) {
-            null
-        }
-        if (current != null) return current
-
-        val last = try {
-            Tasks.await(client.lastLocation, 1500, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            null
-        }
-        if (last != null) return last
-
-        return try {
-            val lm = context.getSystemService(LOCATION_SERVICE) as? LocationManager ?: return null
-            val providers = if (hasFine) {
-                listOf(
-                    LocationManager.GPS_PROVIDER,
-                    LocationManager.NETWORK_PROVIDER,
-                    LocationManager.PASSIVE_PROVIDER
-                )
-            } else {
-                listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
-            }
-            providers
-                .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
-                .maxByOrNull { it.time }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     override fun onDestroy() {
-        locationCts?.cancel()
+        locationExecutor.shutdownNow()
         ioExecutor.shutdown()
         super.onDestroy()
     }
