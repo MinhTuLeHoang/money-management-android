@@ -8,9 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -61,7 +63,9 @@ class MainActivity : AppCompatActivity() {
     private var ticketInjected = false
     private var webViewConfigured = false
     private var biometricStarted = false
+    private var biometricPassed = false
     private var pageLoadFailed = false
+    private var lastRenderRecoveryMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +138,7 @@ class MainActivity : AppCompatActivity() {
         // If user logged out from SetupActivity or just returned, keep UI state in sync
         if (!prefs.isConfigured() && authContainer.visibility == View.VISIBLE) {
             biometricStarted = false
+            biometricPassed = false
             syncUiState()
         }
     }
@@ -213,6 +218,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun promptBiometricGate() {
+        if (isFinishing || isDestroyed) return
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
@@ -221,6 +227,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    biometricPassed = true
                     loadDashboardWithOneTimeTicket()
                 }
 
@@ -238,7 +245,13 @@ class MainActivity : AppCompatActivity() {
             .setAllowedAuthenticators(authenticators)
             .build()
 
-        biometricPrompt.authenticate(promptInfo)
+        try {
+            biometricPrompt.authenticate(promptInfo)
+        } catch (e: Exception) {
+            progressLoading.visibility = View.GONE
+            tvLoading.text = "Không thể mở xác thực sinh trắc học: ${e.message ?: "Lỗi hệ thống"}"
+            btnRetryAuth.visibility = View.VISIBLE
+        }
     }
 
     private fun loadDashboardWithOneTimeTicket() {
@@ -273,6 +286,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.clearAuthTokens()
                 runOnUiThread {
                     biometricStarted = false
+                    biometricPassed = false
                     Toast.makeText(this, "Phiên thiết bị đã hết hạn hoặc bị thu hồi.", Toast.LENGTH_LONG).show()
                     syncUiState()
                 }
@@ -320,6 +334,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.clearAuthTokens()
                     runOnUiThread {
                         biometricStarted = false
+                        biometricPassed = false
                         Toast.makeText(
                             this@MainActivity,
                             "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
@@ -497,6 +512,71 @@ class MainActivity : AppCompatActivity() {
                     webView.visibility = View.VISIBLE
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                // Prevent Android from killing the entire app when the OS reclaims
+                // the WebView renderer process after sitting in the background.
+                if (view != null) {
+                    recoverFromDeadWebView(view)
+                }
+                return true
+            }
+        }
+    }
+
+    private fun recoverFromDeadWebView(deadView: WebView) {
+        if (isFinishing || isDestroyed) return
+
+        val parent = deadView.parent as? ViewGroup
+        val insertIndex = parent?.indexOfChild(deadView) ?: 0
+        val layoutParams = deadView.layoutParams ?: FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        parent?.removeView(deadView)
+        runCatching {
+            deadView.stopLoading()
+            deadView.destroy()
+        }
+
+        val freshWebView = WebView(this).apply {
+            id = R.id.webView
+            visibility = View.GONE
+            this.layoutParams = layoutParams
+        }
+        (parent ?: authContainer).addView(freshWebView, insertIndex.coerceAtLeast(0))
+        webView = freshWebView
+        webViewConfigured = false
+        configureLockedWebView()
+        webViewConfigured = true
+
+        loadingContainer.visibility = View.VISIBLE
+        progressLoading.visibility = View.VISIBLE
+        tvLoading.visibility = View.VISIBLE
+        btnRetryAuth.visibility = View.GONE
+
+        val now = System.currentTimeMillis()
+        if (now - lastRenderRecoveryMs < RENDER_RECOVERY_COOLDOWN_MS) {
+            progressLoading.visibility = View.GONE
+            tvLoading.text = "Trình hiển thị gặp sự cố. Vui lòng thử lại."
+            btnRetryAuth.visibility = View.VISIBLE
+            return
+        }
+        lastRenderRecoveryMs = now
+
+        authContainer.post {
+            if (isFinishing || isDestroyed) return@post
+            if (biometricPassed) {
+                tvLoading.text = "Đang khôi phục phiên làm việc..."
+                loadDashboardWithOneTimeTicket()
+            } else {
+                tvLoading.text = "Đang chờ xác thực sinh trắc học..."
+                promptBiometricGate()
+            }
         }
     }
 
@@ -513,6 +593,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         executor.shutdown()
+        if (::webView.isInitialized) {
+            runCatching {
+                webView.stopLoading()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }
+        }
         super.onDestroy()
+    }
+
+    companion object {
+        private const val RENDER_RECOVERY_COOLDOWN_MS = 10_000L
     }
 }
