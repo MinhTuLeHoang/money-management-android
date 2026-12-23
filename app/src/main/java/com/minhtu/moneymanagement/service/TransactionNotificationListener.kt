@@ -35,15 +35,16 @@ class TransactionNotificationListener : NotificationListenerService() {
         val occurredAtMs = if (item.postTime > 0) item.postTime else System.currentTimeMillis()
 
         ioExecutor.execute {
-            val location = LocationCaptureHelper.fetchBestEffortLocation(applicationContext)
+            val locResult = LocationCaptureHelper.captureLocation(applicationContext)
+            val loc = locResult.location
             val db = PendingTxDbHelper.getInstance(applicationContext)
             db.enqueue(
                 packageName = packageName,
                 sourceCode = mappedSource,
                 title = title,
                 body = body,
-                latitude = location?.latitude,
-                longitude = location?.longitude,
+                latitude = loc?.latitude,
+                longitude = loc?.longitude,
                 occurredAtMs = occurredAtMs
             )
             SyncTransactionsWorker.enqueue(applicationContext)

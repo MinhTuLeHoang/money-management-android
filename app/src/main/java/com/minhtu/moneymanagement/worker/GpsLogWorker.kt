@@ -30,8 +30,8 @@ class GpsLogWorker(
             return Result.success()
         }
 
-        val location = LocationCaptureHelper.fetchBestEffortLocation(applicationContext)
-            ?: return Result.success()
+        val locResult = LocationCaptureHelper.captureLocation(applicationContext)
+        val location = locResult.location ?: return Result.success()
         val placeName = LocationAddressHelper.resolveAddress(
             applicationContext,
             location.latitude,

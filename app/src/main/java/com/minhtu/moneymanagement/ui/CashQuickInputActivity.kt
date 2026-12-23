@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
-import android.location.Location
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -25,6 +24,8 @@ import androidx.appcompat.app.AppCompatActivity
 import com.minhtu.moneymanagement.R
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
 import com.minhtu.moneymanagement.location.LocationCaptureHelper
+import com.minhtu.moneymanagement.location.LocationResult
+import com.minhtu.moneymanagement.location.LocationSource
 import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import java.util.concurrent.Executors
 
@@ -50,7 +51,7 @@ class CashQuickInputActivity : AppCompatActivity() {
     private var isSaving = false
 
     @Volatile
-    private var warmedLocation: Location? = null
+    private var warmedResult: LocationResult? = null
     @Volatile
     private var isWarmingLocation = false
 
@@ -106,7 +107,7 @@ class CashQuickInputActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isSaving && warmedLocation == null) {
+        if (!isSaving && warmedResult?.hasLocation != true) {
             refreshGpsStatusAndWarmUp()
         }
     }
@@ -218,7 +219,9 @@ class CashQuickInputActivity : AppCompatActivity() {
         val occurredAtMs = System.currentTimeMillis()
 
         ioExecutor.execute {
-            val location = warmedLocation ?: LocationCaptureHelper.fetchBestEffortLocation(appContext)
+            val result = warmedResult?.takeIf { it.hasLocation }
+                ?: LocationCaptureHelper.captureLocation(appContext)
+            val loc = result.location
             val body = "-${amount}đ\nBiến động tiền mặt\nNội dung: $cleanDescription"
 
             PendingTxDbHelper.getInstance(appContext).enqueue(
@@ -226,15 +229,22 @@ class CashQuickInputActivity : AppCompatActivity() {
                 sourceCode = "CASH",
                 title = "Tiền mặt",
                 body = body,
-                latitude = location?.latitude,
-                longitude = location?.longitude,
+                latitude = loc?.latitude,
+                longitude = loc?.longitude,
                 occurredAtMs = occurredAtMs
             )
             SyncTransactionsWorker.enqueue(appContext)
 
             runOnUiThread {
                 val formatted = formatWithDots(amount.toString())
-                val gpsSuffix = if (location != null) " • kèm GPS" else " • không có GPS"
+                val gpsSuffix = when (result.source) {
+                    LocationSource.CACHE_FAST, LocationSource.CACHE -> " • kèm GPS (cache)"
+                    LocationSource.CELL -> " • kèm vị trí (Cell)"
+                    LocationSource.GPS -> " • kèm GPS"
+                    LocationSource.IP -> " • vị trí gần đúng (IP)"
+                    LocationSource.CACHE_STALE -> " • vị trí cũ (cache)"
+                    null -> " • không có vị trí"
+                }
                 Toast.makeText(
                     appContext,
                     "Đã lưu chi ${formatted}đ$gpsSuffix",
@@ -248,64 +258,93 @@ class CashQuickInputActivity : AppCompatActivity() {
     }
 
     private fun refreshGpsStatusAndWarmUp() {
-        if (!LocationCaptureHelper.hasLocationPermission(this)) {
-            tvCashHint.text = "⚠ Chưa cấp quyền vị trí (chạm để bật)"
-            tvCashHint.setTextColor(Color.parseColor("#B45309"))
-            tvCashHint.setOnClickListener {
-                locationPermissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
-            }
-            return
-        }
-
-        if (!LocationCaptureHelper.isSystemLocationEnabled(this)) {
-            tvCashHint.text = "⚠ Vị trí máy đang tắt (chạm để bật)"
-            tvCashHint.setTextColor(Color.parseColor("#B45309"))
-            tvCashHint.setOnClickListener {
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                }
-            }
-            return
-        }
-
-        tvCashHint.setOnClickListener(null)
-        if (warmedLocation != null) {
-            tvCashHint.text = "Tự động: Chi • đã có vị trí ✓"
-            tvCashHint.setTextColor(Color.parseColor("#059669"))
+        val current = warmedResult
+        if (current != null && current.hasLocation) {
+            renderLocationStatus(current)
             return
         }
 
         if (isWarmingLocation) return
         isWarmingLocation = true
 
+        tvCashHint.setOnClickListener(null)
         tvCashHint.text = "Tự động: Chi • đang lấy vị trí..."
         tvCashHint.setTextColor(Color.parseColor("#64748B"))
 
         val appContext = applicationContext
         locationExecutor.execute {
-            val loc = LocationCaptureHelper.fetchBestEffortLocation(appContext)
+            val result = LocationCaptureHelper.captureLocation(appContext)
             isWarmingLocation = false
-            if (loc != null) {
-                warmedLocation = loc
-            }
+            warmedResult = result
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (loc != null) {
-                    tvCashHint.text = "Tự động: Chi • đã có vị trí ✓"
-                    tvCashHint.setTextColor(Color.parseColor("#059669"))
+                renderLocationStatus(result)
+            }
+        }
+    }
+
+    private fun renderLocationStatus(result: LocationResult) {
+        when {
+            !LocationCaptureHelper.hasLocationPermission(this) && !result.hasLocation -> {
+                tvCashHint.text = "⚠ Chưa cấp quyền vị trí (chạm để bật)"
+                tvCashHint.setTextColor(Color.parseColor("#B45309"))
+                tvCashHint.setOnClickListener {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+            result.source == LocationSource.IP -> {
+                tvCashHint.text = if (result.settingsHint) {
+                    "⚠ Vị trí gần đúng (IP) — chạm bật GPS"
                 } else {
-                    tvCashHint.text = "⚠ Chưa lấy được vị trí (chạm xem Cài đặt)"
-                    tvCashHint.setTextColor(Color.parseColor("#B45309"))
-                    tvCashHint.setOnClickListener {
-                        runCatching {
-                            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    "Tự động: Chi • vị trí gần đúng (IP)"
+                }
+                tvCashHint.setTextColor(
+                    Color.parseColor(if (result.settingsHint) "#B45309" else "#059669")
+                )
+                tvCashHint.setOnClickListener(
+                    if (result.settingsHint) {
+                        View.OnClickListener {
+                            runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                         }
+                    } else {
+                        null
                     }
+                )
+            }
+            result.source == LocationSource.CACHE_STALE -> {
+                tvCashHint.text = "Tự động: Chi • dùng vị trí cache cũ"
+                tvCashHint.setTextColor(Color.parseColor("#B45309"))
+                tvCashHint.setOnClickListener(null)
+            }
+            result.hasLocation -> {
+                val label = when (result.source) {
+                    LocationSource.CACHE_FAST -> "vị trí nhanh (cache)"
+                    LocationSource.CACHE -> "vị trí (cache)"
+                    LocationSource.CELL -> "vị trí (Cell/Wi-Fi)"
+                    LocationSource.GPS -> "GPS"
+                    else -> "vị trí"
+                }
+                tvCashHint.text = "Tự động: Chi • đã có $label ✓"
+                tvCashHint.setTextColor(Color.parseColor("#059669"))
+                tvCashHint.setOnClickListener(null)
+            }
+            !LocationCaptureHelper.isSystemLocationEnabled(this) -> {
+                tvCashHint.text = "⚠ Vị trí máy đang tắt (chạm để bật)"
+                tvCashHint.setTextColor(Color.parseColor("#B45309"))
+                tvCashHint.setOnClickListener {
+                    runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }
+            }
+            else -> {
+                tvCashHint.text = "⚠ Chưa lấy được vị trí (chạm xem Cài đặt)"
+                tvCashHint.setTextColor(Color.parseColor("#B45309"))
+                tvCashHint.setOnClickListener {
+                    runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                 }
             }
         }
