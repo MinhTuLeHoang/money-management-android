@@ -1,11 +1,6 @@
 package com.minhtu.moneymanagement.worker
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationManager
-import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -14,17 +9,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
-import com.google.android.gms.tasks.Tasks
 import com.minhtu.moneymanagement.location.LocationAddressHelper
+import com.minhtu.moneymanagement.location.LocationCaptureHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.TimeUnit
 
 class GpsLogWorker(
     appContext: Context,
@@ -39,7 +30,8 @@ class GpsLogWorker(
             return Result.success()
         }
 
-        val location = fetchBestEffortLocation(applicationContext) ?: return Result.success()
+        val location = LocationCaptureHelper.fetchBestEffortLocation(applicationContext)
+            ?: return Result.success()
         val placeName = LocationAddressHelper.resolveAddress(
             applicationContext,
             location.latitude,
@@ -78,44 +70,6 @@ class GpsLogWorker(
             Result.retry()
         } finally {
             conn?.disconnect()
-        }
-    }
-
-    private fun fetchBestEffortLocation(context: Context): Location? {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasFine && !hasCoarse) return null
-
-        try {
-            val client = LocationServices.getFusedLocationProviderClient(context)
-            val cts = CancellationTokenSource()
-            val currentTask = client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-            val current = Tasks.await(currentTask, 4, TimeUnit.SECONDS)
-            if (current != null) return current
-
-            val last = Tasks.await(client.lastLocation, 2, TimeUnit.SECONDS)
-            if (last != null) return last
-        } catch (_: Exception) {
-            // Fall through to LocationManager
-        }
-
-        return try {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val gps = if (hasFine) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
-            val net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            when {
-                gps != null && net != null -> if (gps.time >= net.time) gps else net
-                else -> gps ?: net
-            }
-        } catch (_: Exception) {
-            null
         }
     }
 
