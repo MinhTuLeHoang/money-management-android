@@ -2,11 +2,15 @@ package com.minhtu.moneymanagement.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
@@ -43,6 +47,7 @@ class CashQuickInputActivity : AppCompatActivity() {
     private lateinit var etAmount: EditText
     private lateinit var etDescription: EditText
     private lateinit var tvAmountError: TextView
+    private lateinit var tvCashHint: TextView
     private lateinit var btnMic: ImageButton
     private lateinit var btnSubmit: Button
     private lateinit var btnClose: ImageButton
@@ -52,6 +57,10 @@ class CashQuickInputActivity : AppCompatActivity() {
     private var isFormattingAmount = false
     private var isSaving = false
 
+    @Volatile
+    private var warmedLocation: Location? = null
+    private var locationCts: CancellationTokenSource? = null
+
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -60,6 +69,12 @@ class CashQuickInputActivity : AppCompatActivity() {
         val spoken = matches?.firstOrNull()?.trim().orEmpty()
         if (spoken.isEmpty()) return@registerForActivityResult
         applyVoiceInput(spoken)
+    }
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        refreshGpsStatusAndWarmUp()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +88,7 @@ class CashQuickInputActivity : AppCompatActivity() {
         etAmount = findViewById(R.id.etCashAmount)
         etDescription = findViewById(R.id.etCashDescription)
         tvAmountError = findViewById(R.id.tvAmountError)
+        tvCashHint = findViewById(R.id.tvCashHint)
         btnMic = findViewById(R.id.btnCashMic)
         btnSubmit = findViewById(R.id.btnCashSubmit)
         btnClose = findViewById(R.id.btnCloseCash)
@@ -92,6 +108,14 @@ class CashQuickInputActivity : AppCompatActivity() {
         btnSubmit.setOnClickListener { submitCashExpense() }
 
         etAmount.requestFocus()
+        refreshGpsStatusAndWarmUp()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isSaving && warmedLocation == null) {
+            refreshGpsStatusAndWarmUp()
+        }
     }
 
     private fun setupAmountFormatter() {
@@ -201,7 +225,7 @@ class CashQuickInputActivity : AppCompatActivity() {
         val occurredAtMs = System.currentTimeMillis()
 
         ioExecutor.execute {
-            val location = fetchBestEffortLocation(appContext)
+            val location = warmedLocation ?: fetchBestEffortLocation(appContext)
             val body = "-${amount}đ\nBiến động tiền mặt\nNội dung: $cleanDescription"
 
             PendingTxDbHelper.getInstance(appContext).enqueue(
@@ -217,7 +241,7 @@ class CashQuickInputActivity : AppCompatActivity() {
 
             runOnUiThread {
                 val formatted = formatWithDots(amount.toString())
-                val gpsSuffix = if (location != null) " • kèm GPS" else ""
+                val gpsSuffix = if (location != null) " • kèm GPS" else " • không có GPS"
                 Toast.makeText(
                     appContext,
                     "Đã lưu chi ${formatted}đ$gpsSuffix",
@@ -230,6 +254,104 @@ class CashQuickInputActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshGpsStatusAndWarmUp() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasFine && !hasCoarse) {
+            tvCashHint.text = "⚠ Chưa cấp quyền vị trí (chạm để bật)"
+            tvCashHint.setTextColor(Color.parseColor("#B45309"))
+            tvCashHint.setOnClickListener {
+                locationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+            return
+        }
+
+        if (!isSystemLocationEnabled(this)) {
+            tvCashHint.text = "⚠ GPS đang tắt (chạm để bật)"
+            tvCashHint.setTextColor(Color.parseColor("#B45309"))
+            tvCashHint.setOnClickListener {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }
+            }
+            return
+        }
+
+        tvCashHint.setOnClickListener(null)
+        if (warmedLocation != null) {
+            tvCashHint.text = "Tự động: Chi • đã có GPS ✓"
+            tvCashHint.setTextColor(Color.parseColor("#059669"))
+            return
+        }
+
+        tvCashHint.text = "Tự động: Chi • đang lấy GPS..."
+        tvCashHint.setTextColor(Color.parseColor("#64748B"))
+
+        val client = LocationServices.getFusedLocationProviderClient(this)
+        val priority = if (hasFine) {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        } else {
+            Priority.PRIORITY_LOW_POWER
+        }
+
+        locationCts?.cancel()
+        val cts = CancellationTokenSource()
+        locationCts = cts
+
+        client.getCurrentLocation(priority, cts.token)
+            .addOnSuccessListener { loc ->
+                if (loc != null) {
+                    onWarmedLocationReady(loc)
+                } else {
+                    client.lastLocation.addOnSuccessListener { last ->
+                        if (last != null) {
+                            onWarmedLocationReady(last)
+                        } else if (!isFinishing && !isDestroyed && warmedLocation == null) {
+                            tvCashHint.text = "Tự động: Chi • đang chờ tín hiệu GPS..."
+                        }
+                    }
+                }
+            }
+            .addOnFailureListener {
+                client.lastLocation.addOnSuccessListener { last ->
+                    if (last != null) {
+                        onWarmedLocationReady(last)
+                    }
+                }
+            }
+    }
+
+    private fun onWarmedLocationReady(loc: Location) {
+        warmedLocation = loc
+        if (!isFinishing && !isDestroyed) {
+            tvCashHint.text = "Tự động: Chi • đã có GPS ✓"
+            tvCashHint.setTextColor(Color.parseColor("#059669"))
+        }
+    }
+
+    private fun isSystemLocationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
     private fun setSavingState(saving: Boolean) {
         isSaving = saving
         btnSubmit.isEnabled = !saving
@@ -239,7 +361,7 @@ class CashQuickInputActivity : AppCompatActivity() {
         pbSaving.visibility = if (saving) View.VISIBLE else View.GONE
     }
 
-    private fun fetchBestEffortLocation(context: android.content.Context): Location? {
+    private fun fetchBestEffortLocation(context: Context): Location? {
         val hasFine = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -253,7 +375,7 @@ class CashQuickInputActivity : AppCompatActivity() {
 
         val client = LocationServices.getFusedLocationProviderClient(context)
         val priority = if (hasFine) {
-            Priority.PRIORITY_HIGH_ACCURACY
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
         } else {
             Priority.PRIORITY_LOW_POWER
         }
@@ -262,7 +384,7 @@ class CashQuickInputActivity : AppCompatActivity() {
             val cts = CancellationTokenSource()
             val task = client.getCurrentLocation(priority, cts.token)
             try {
-                Tasks.await(task, 2500, TimeUnit.MILLISECONDS)
+                Tasks.await(task, 3000, TimeUnit.MILLISECONDS)
             } finally {
                 cts.cancel()
             }
@@ -272,7 +394,7 @@ class CashQuickInputActivity : AppCompatActivity() {
         if (current != null) return current
 
         val last = try {
-            Tasks.await(client.lastLocation, 1000, TimeUnit.MILLISECONDS)
+            Tasks.await(client.lastLocation, 1500, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
             null
         }
@@ -298,6 +420,7 @@ class CashQuickInputActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        locationCts?.cancel()
         ioExecutor.shutdown()
         super.onDestroy()
     }
