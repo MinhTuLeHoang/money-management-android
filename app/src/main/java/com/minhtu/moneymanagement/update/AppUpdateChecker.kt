@@ -29,6 +29,10 @@ object AppUpdateChecker {
 
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/MinhTuLeHoang/money-management-android/releases/latest"
+    private const val LATEST_RELEASE_WEB_URL =
+        "https://github.com/MinhTuLeHoang/money-management-android/releases/latest"
+    private const val RELEASE_DOWNLOAD_BASE =
+        "https://github.com/MinhTuLeHoang/money-management-android/releases/download"
     const val RELEASES_PAGE_URL =
         "https://github.com/MinhTuLeHoang/money-management-android/releases"
 
@@ -42,6 +46,11 @@ object AppUpdateChecker {
         }
         try {
             val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_FORBIDDEN || code == 429) {
+                // Unauthenticated api.github.com is rate-limited to 60 req/hr per shared IP.
+                // Fall back to the web /releases/latest redirect, which has no API rate limit.
+                return@runCatching checkViaLatestRedirect(currentVersionName)
+            }
             if (code !in 200..299) {
                 throw IllegalStateException("GitHub API trả về HTTP $code")
             }
@@ -80,6 +89,40 @@ object AppUpdateChecker {
                 sizeBytes = apkSize,
                 releaseNotes = json.optString("body", "").trim(),
                 htmlUrl = json.optString("html_url", RELEASES_PAGE_URL)
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun checkViaLatestRedirect(currentVersionName: String): AppReleaseInfo? {
+        val conn = (URL(LATEST_RELEASE_WEB_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            instanceFollowRedirects = false
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "money-management-android")
+        }
+        try {
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location").orEmpty()
+            if (code !in 300..399 || location.isBlank()) {
+                throw IllegalStateException("GitHub API bị giới hạn (HTTP 403) và fallback trả về HTTP $code")
+            }
+            val rawTag = location.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#').trim()
+            val tag = rawTag.removePrefix("v")
+            if (tag.isBlank() || !isNewerVersion(tag, currentVersionName)) {
+                return null
+            }
+            val apkName = "money-management-v$tag.apk"
+            val apkUrl = "$RELEASE_DOWNLOAD_BASE/$rawTag/$apkName"
+            return AppReleaseInfo(
+                versionName = tag,
+                downloadUrl = apkUrl,
+                assetName = apkName,
+                sizeBytes = 0L,
+                releaseNotes = "Bản cập nhật mới v$tag (lấy qua GitHub Releases).",
+                htmlUrl = location
             )
         } finally {
             conn.disconnect()
