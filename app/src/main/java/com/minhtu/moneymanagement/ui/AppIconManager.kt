@@ -11,7 +11,9 @@ object AppIconManager {
 
     private const val PREF_NAME = "app_icon_prefs"
     private const val KEY_ACTIVE_THEME = "active_theme"
+    private const val KEY_SAFE_AREA_COLOR = "safe_area_color"
     private const val DEFAULT_THEME = "lavender-mist"
+    private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
 
     private val THEME_ALIAS_MAP = mapOf(
         "lavender-mist" to "com.minhtu.moneymanagement.ui.MainActivityLavenderMist",
@@ -23,6 +25,19 @@ object AppIconManager {
     fun getActiveTheme(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_ACTIVE_THEME, DEFAULT_THEME) ?: DEFAULT_THEME
+    }
+
+    fun getSafeAreaColor(context: Context): String? {
+        val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SAFE_AREA_COLOR, null)?.trim()
+        return raw?.takeIf { HEX_COLOR_REGEX.matches(it) }
+    }
+
+    fun saveSafeAreaColor(context: Context, rawHex: String?) {
+        val normalized = rawHex?.trim()?.uppercase()?.takeIf { HEX_COLOR_REGEX.matches(it) } ?: return
+        val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_SAFE_AREA_COLOR, null) == normalized) return
+        prefs.edit().putString(KEY_SAFE_AREA_COLOR, normalized).apply()
     }
 
     fun applyThemeIcon(context: Context, rawTheme: String?) {

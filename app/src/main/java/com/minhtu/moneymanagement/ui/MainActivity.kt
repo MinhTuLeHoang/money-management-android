@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +32,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.minhtu.moneymanagement.BuildConfig
@@ -66,10 +69,20 @@ class MainActivity : AppCompatActivity() {
     private var biometricPassed = false
     private var pageLoadFailed = false
     private var lastRenderRecoveryMs = 0L
+    private var defaultStatusBarColor = 0
+    private var defaultNavigationBarColor = 0
+    private var defaultLightStatusBars = true
+    private var defaultLightNavigationBars = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        defaultStatusBarColor = window.statusBarColor
+        defaultNavigationBarColor = window.navigationBarColor
+        defaultLightStatusBars = insetsController.isAppearanceLightStatusBars
+        defaultLightNavigationBars = insetsController.isAppearanceLightNavigationBars
 
         prefs = SecurePrefs(this)
         authContainer = findViewById(R.id.authContainer)
@@ -140,6 +153,8 @@ class MainActivity : AppCompatActivity() {
             biometricStarted = false
             biometricPassed = false
             syncUiState()
+        } else {
+            applySafeAreaColorForCurrentScreen()
         }
     }
 
@@ -153,6 +168,7 @@ class MainActivity : AppCompatActivity() {
         if (!prefs.isConfigured()) {
             landingContainer.visibility = View.VISIBLE
             authContainer.visibility = View.GONE
+            applySafeAreaColorForCurrentScreen()
             return
         }
 
@@ -162,6 +178,7 @@ class MainActivity : AppCompatActivity() {
             configureLockedWebView()
             webViewConfigured = true
         }
+        applySafeAreaColorForCurrentScreen()
         if (!biometricStarted) {
             biometricStarted = true
             promptBiometricGate()
@@ -262,6 +279,7 @@ class MainActivity : AppCompatActivity() {
             progressLoading.visibility = View.VISIBLE
             tvLoading.visibility = View.VISIBLE
             tvLoading.text = "Đang mở bảng điều khiển..."
+            applySafeAreaColorForCurrentScreen()
             webView.loadUrl(prefs.serverBaseUrl)
             return
         }
@@ -270,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         progressLoading.visibility = View.VISIBLE
         tvLoading.visibility = View.VISIBLE
         tvLoading.text = "Đang kết nối phiên làm việc..."
+        applySafeAreaColorForCurrentScreen()
         executor.execute {
             try {
                 val ticket = BackendClient.requestWebViewTicket(
@@ -312,6 +331,15 @@ class MainActivity : AppCompatActivity() {
         fun setTheme(theme: String?) {
             runOnUiThread {
                 AppIconManager.applyThemeIcon(this@MainActivity, theme)
+            }
+        }
+
+        @JavascriptInterface
+        fun setThemeWithColor(theme: String?, safeAreaColor: String?) {
+            runOnUiThread {
+                AppIconManager.applyThemeIcon(this@MainActivity, theme)
+                AppIconManager.saveSafeAreaColor(this@MainActivity, safeAreaColor)
+                applySafeAreaColorForCurrentScreen()
             }
         }
 
@@ -465,6 +493,7 @@ class MainActivity : AppCompatActivity() {
                     tvLoading.visibility = View.VISIBLE
                     tvLoading.text = "Không tải được trang: ${error?.description ?: "Lỗi mạng"}"
                     btnRetryAuth.visibility = View.VISIBLE
+                    applySafeAreaColorForCurrentScreen()
                 }
             }
 
@@ -488,10 +517,28 @@ class MainActivity : AppCompatActivity() {
                 val themeSyncJs = """
                     (function() {
                         try {
+                            var toHex = function(raw) {
+                                if (!raw) return null;
+                                var v = raw.trim();
+                                if (/^#[0-9a-fA-F]{6}$/.test(v)) return v.toUpperCase();
+                                var m = v.match(/\d+/g);
+                                if (!m || m.length < 3) return null;
+                                var h = function(n) {
+                                    var x = Math.max(0, Math.min(255, Number(n)));
+                                    return x.toString(16).padStart(2, '0').toUpperCase();
+                                };
+                                return '#' + h(m[0]) + h(m[1]) + h(m[2]);
+                            };
                             var notify = function() {
                                 var t = document.documentElement.getAttribute('data-theme') || localStorage.getItem('mm:theme');
-                                if (t && window.MoneyManagerAndroid && typeof window.MoneyManagerAndroid.setTheme === 'function') {
-                                    window.MoneyManagerAndroid.setTheme(t);
+                                var surface = getComputedStyle(document.documentElement).getPropertyValue('--color-surface');
+                                var hex = toHex(surface);
+                                var bridge = window.MoneyManagerAndroid;
+                                if (!bridge) return;
+                                if (typeof bridge.setThemeWithColor === 'function') {
+                                    bridge.setThemeWithColor(t || '', hex || '');
+                                } else if (t && typeof bridge.setTheme === 'function') {
+                                    bridge.setTheme(t);
                                 }
                             };
                             notify();
@@ -511,6 +558,7 @@ class MainActivity : AppCompatActivity() {
                     loadingContainer.visibility = View.GONE
                     webView.visibility = View.VISIBLE
                 }
+                applySafeAreaColorForCurrentScreen()
             }
 
             override fun onRenderProcessGone(
@@ -558,6 +606,7 @@ class MainActivity : AppCompatActivity() {
         progressLoading.visibility = View.VISIBLE
         tvLoading.visibility = View.VISIBLE
         btnRetryAuth.visibility = View.GONE
+        applySafeAreaColorForCurrentScreen()
 
         val now = System.currentTimeMillis()
         if (now - lastRenderRecoveryMs < RENDER_RECOVERY_COOLDOWN_MS) {
@@ -578,6 +627,30 @@ class MainActivity : AppCompatActivity() {
                 promptBiometricGate()
             }
         }
+    }
+
+    private fun applySafeAreaColorForCurrentScreen() {
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val isShowingWebView = authContainer.visibility == View.VISIBLE && webView.visibility == View.VISIBLE
+        if (!isShowingWebView) {
+            window.statusBarColor = defaultStatusBarColor
+            window.navigationBarColor = defaultNavigationBarColor
+            insetsController.isAppearanceLightStatusBars = defaultLightStatusBars
+            insetsController.isAppearanceLightNavigationBars = defaultLightNavigationBars
+            return
+        }
+
+        val cachedHex = AppIconManager.getSafeAreaColor(this)
+        val color = if (cachedHex != null) {
+            runCatching { Color.parseColor(cachedHex) }.getOrDefault(defaultStatusBarColor)
+        } else {
+            defaultStatusBarColor
+        }
+        val isLight = ColorUtils.calculateLuminance(color) > 0.5
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        insetsController.isAppearanceLightStatusBars = isLight
+        insetsController.isAppearanceLightNavigationBars = isLight
     }
 
     private fun applyHeroThemeIcon() {
