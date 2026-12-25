@@ -11,8 +11,8 @@ android {
         applicationId = "com.minhtu.moneymanagement"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "1.8.4"
+        versionCode = 25
+        versionName = "1.9.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -90,4 +90,7 @@ dependencies {
 
     // FusedLocationProviderClient for GPS coordinates
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Unit testing
+    testImplementation("junit:junit:4.13.2")
 }
