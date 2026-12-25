@@ -11,8 +11,8 @@ android {
         applicationId = "com.minhtu.moneymanagement"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "1.9.1"
+        versionCode = 27
+        versionName = "1.9.2"
 
         ndk {
             abiFilters += "arm64-v8a"
