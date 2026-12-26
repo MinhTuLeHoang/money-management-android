@@ -112,13 +112,17 @@
             android:name=".ui.ZaloPayQrLauncherActivity"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:launchMode="singleTask"
             android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".ui.CashQuickInputActivity"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
             android:theme="@style/Theme.MoneyManagement.QuickDialog"
             android:windowSoftInputMode="adjustResize|stateVisible" />
 
