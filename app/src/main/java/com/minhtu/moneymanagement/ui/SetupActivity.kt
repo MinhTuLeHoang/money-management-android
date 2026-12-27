@@ -88,6 +88,9 @@ class SetupActivity : AppCompatActivity() {
         btnSyncNow = findViewById(R.id.btnSyncNow)
         btnClearQueue = findViewById(R.id.btnClearQueue)
         offlineActionsRow = findViewById(R.id.offlineActionsRow)
+        findViewById<Button>(R.id.btnViewSyncLogs).setOnClickListener {
+            startActivity(Intent(this, SyncLogsActivity::class.java))
+        }
 
         executor.execute { AppUpdateChecker.cleanupOldApksSync(this) }
 
@@ -312,12 +315,16 @@ class SetupActivity : AppCompatActivity() {
         btnAuthAction.text = if (loggedIn) "Đăng xuất" else "Quay lại Đăng nhập"
 
         val pending = PendingTxDbHelper.getInstance(this).countPending()
-        tvPendingCount.text = if (pending > 0) {
-            "Đang chờ đồng bộ: $pending giao dịch trong hàng đợi SQLite"
-        } else {
-            "Đã đồng bộ tất cả giao dịch (hàng đợi trống)"
+        val pendingWeb = com.minhtu.moneymanagement.data.OfflineMutationDbHelper.getInstance(this).countAll()
+        val logCount = com.minhtu.moneymanagement.data.SyncLogDbHelper.getInstance(this).countLogs()
+        tvPendingCount.text = when {
+            pending > 0 || pendingWeb > 0 ->
+                "Chờ đồng bộ: $pending notification · $pendingWeb thao tác web"
+            else ->
+                "Đã đồng bộ tất cả giao dịch (hàng đợi trống)"
         }
         offlineActionsRow.visibility = if (pending > 0) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.btnViewSyncLogs).text = "Xem nhật ký lỗi đồng bộ ($logCount)"
 
         val watched = prefs.getWatchedPackageMap()
         val summaryText = watched.entries

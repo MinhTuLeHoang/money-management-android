@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.minhtu.moneymanagement.data.PendingTxDbHelper
+import com.minhtu.moneymanagement.data.SyncLogDbHelper
 import com.minhtu.moneymanagement.location.LocationAddressHelper
 import com.minhtu.moneymanagement.security.SecurePrefs
 import com.minhtu.moneymanagement.widget.BudgetWidgetWorker
@@ -89,7 +90,8 @@ class SyncTransactionsWorker(
                 }
                 val rawBody = json.toString()
 
-                val statusCode = postIngest("$serverBase/api/ingest", deviceToken, rawBody)
+                val ingestResult = postIngest("$serverBase/api/ingest", deviceToken, rawBody)
+                val statusCode = ingestResult.statusCode
                 when {
                     statusCode in 200..299 -> {
                         // Delete immediately once accepted/deduplicated/ignored by server
@@ -97,11 +99,31 @@ class SyncTransactionsWorker(
                         syncedCount++
                     }
                     statusCode == 400 -> {
-                        // Malformed payload will never succeed on retry
+                        // Malformed payload will never succeed on retry; log before dropping
+                        SyncLogDbHelper.getInstance(context).appendError(
+                            source = SyncLogDbHelper.SOURCE_NOTI_INGEST,
+                            method = "POST",
+                            endpoint = "/api/ingest",
+                            httpStatus = statusCode,
+                            errorMessage = ingestResult.errorMessage ?: "HTTP 400 Bad Request",
+                            requestBody = rawBody,
+                            responseBody = ingestResult.responseBody,
+                            queueItemId = tx.id
+                        )
                         db.deleteById(tx.id)
                         syncedCount++
                     }
                     statusCode == 401 || statusCode == 403 -> {
+                        SyncLogDbHelper.getInstance(context).appendError(
+                            source = SyncLogDbHelper.SOURCE_NOTI_INGEST,
+                            method = "POST",
+                            endpoint = "/api/ingest",
+                            httpStatus = statusCode,
+                            errorMessage = ingestResult.errorMessage ?: "HTTP $statusCode Unauthorized",
+                            requestBody = rawBody,
+                            responseBody = ingestResult.responseBody,
+                            queueItemId = tx.id
+                        )
                         // Revoked or invalid device token — stop retrying until user signs in again
                         return SyncSummary(
                             syncedCount = syncedCount,
@@ -111,6 +133,16 @@ class SyncTransactionsWorker(
                         )
                     }
                     else -> {
+                        SyncLogDbHelper.getInstance(context).appendError(
+                            source = SyncLogDbHelper.SOURCE_NOTI_INGEST,
+                            method = "POST",
+                            endpoint = "/api/ingest",
+                            httpStatus = if (statusCode > 0) statusCode else null,
+                            errorMessage = ingestResult.errorMessage ?: "Lỗi mạng hoặc server ($statusCode)",
+                            requestBody = rawBody,
+                            responseBody = ingestResult.responseBody,
+                            queueItemId = tx.id
+                        )
                         db.incrementRetry(tx.id)
                         hasTransientFailure = true
                         lastErrorStatus = statusCode
@@ -130,11 +162,17 @@ class SyncTransactionsWorker(
             )
         }
 
+        private data class IngestOutcome(
+            val statusCode: Int,
+            val responseBody: String = "",
+            val errorMessage: String? = null
+        )
+
         private fun postIngest(
             endpoint: String,
             deviceToken: String,
             rawBody: String
-        ): Int {
+        ): IngestOutcome {
             var conn: HttpURLConnection? = null
             return try {
                 val url = URL(endpoint)
@@ -150,9 +188,19 @@ class SyncTransactionsWorker(
                     writer.write(rawBody)
                     writer.flush()
                 }
-                conn.responseCode
-            } catch (_: Exception) {
-                -1
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                IngestOutcome(
+                    statusCode = code,
+                    responseBody = text,
+                    errorMessage = if (code in 200..299) null else "HTTP $code: ${text.take(300).ifBlank { conn.responseMessage.orEmpty() }}"
+                )
+            } catch (e: Exception) {
+                IngestOutcome(
+                    statusCode = -1,
+                    errorMessage = e.message ?: e.javaClass.simpleName
+                )
             } finally {
                 conn?.disconnect()
             }

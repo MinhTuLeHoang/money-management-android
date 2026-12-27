@@ -62,11 +62,34 @@ class GpsLogWorker(
                 writer.write(json.toString())
                 writer.flush()
             }
-            when (conn.responseCode) {
-                in 200..299, 400, 401, 403 -> Result.success()
-                else -> Result.retry()
+            val code = conn.responseCode
+            if (code in 200..299) {
+                Result.success()
+            } else {
+                val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                com.minhtu.moneymanagement.data.SyncLogDbHelper.getInstance(applicationContext).appendError(
+                    source = com.minhtu.moneymanagement.data.SyncLogDbHelper.SOURCE_GPS_LOG,
+                    method = "POST",
+                    endpoint = "/api/gps-logs",
+                    httpStatus = code,
+                    errorMessage = "HTTP $code: ${errBody.take(300).ifBlank { conn.responseMessage.orEmpty() }}",
+                    requestBody = json.toString(),
+                    responseBody = errBody
+                )
+                when (code) {
+                    400, 401, 403 -> Result.success()
+                    else -> Result.retry()
+                }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.minhtu.moneymanagement.data.SyncLogDbHelper.getInstance(applicationContext).appendError(
+                source = com.minhtu.moneymanagement.data.SyncLogDbHelper.SOURCE_GPS_LOG,
+                method = "POST",
+                endpoint = "/api/gps-logs",
+                httpStatus = null,
+                errorMessage = e.message ?: e.javaClass.simpleName,
+                requestBody = json.toString()
+            )
             Result.retry()
         } finally {
             conn?.disconnect()
