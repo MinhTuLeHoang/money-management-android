@@ -101,6 +101,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.SyncLogsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.WidgetConfigActivity"
             android:exported="true">
             <intent-filter>

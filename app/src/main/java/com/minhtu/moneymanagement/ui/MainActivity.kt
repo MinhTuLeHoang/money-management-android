@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,13 +23,17 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -38,11 +44,17 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.minhtu.moneymanagement.BuildConfig
 import com.minhtu.moneymanagement.R
+import com.minhtu.moneymanagement.data.OfflineMutation
+import com.minhtu.moneymanagement.data.OfflineMutationDbHelper
 import com.minhtu.moneymanagement.security.BackendClient
 import com.minhtu.moneymanagement.security.SecurePrefs
 import com.minhtu.moneymanagement.security.UnauthorizedDeviceException
+import com.minhtu.moneymanagement.worker.OfflineMutationSender
 import com.minhtu.moneymanagement.worker.SyncTransactionsWorker
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -69,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var biometricPassed = false
     private var pageLoadFailed = false
     private var lastRenderRecoveryMs = 0L
+    private var syncConfirmDialogShowing = false
     private var defaultStatusBarColor = 0
     private var defaultNavigationBarColor = 0
     private var defaultLightStatusBars = true
@@ -271,14 +284,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun updateWebViewCacheMode() {
+        if (!webViewConfigured) return
+        webView.settings.cacheMode = if (isNetworkAvailable()) {
+            WebSettings.LOAD_DEFAULT
+        } else {
+            WebSettings.LOAD_CACHE_ELSE_NETWORK
+        }
+    }
+
     private fun loadDashboardWithOneTimeTicket() {
         pageLoadFailed = false
+        updateWebViewCacheMode()
+        val online = isNetworkAvailable()
         val existingCookies = CookieManager.getInstance().getCookie(prefs.serverBaseUrl).orEmpty()
-        if (existingCookies.contains("mm_session=")) {
+        if (!online || existingCookies.contains("mm_session=")) {
             loadingContainer.visibility = View.VISIBLE
             progressLoading.visibility = View.VISIBLE
             tvLoading.visibility = View.VISIBLE
-            tvLoading.text = "Đang mở bảng điều khiển..."
+            tvLoading.text = if (online) {
+                "Đang mở bảng điều khiển..."
+            } else {
+                "Đang ngoại tuyến — mở từ bộ nhớ đệm..."
+            }
             applySafeAreaColorForCurrentScreen()
             webView.loadUrl(prefs.serverBaseUrl)
             return
@@ -377,6 +413,63 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun enqueueOfflineRequest(payloadJson: String?): String {
+            if (payloadJson.isNullOrBlank()) return ""
+            return try {
+                val obj = JSONObject(payloadJson)
+                val key = obj.optString("idempotencyKey").trim()
+                val method = obj.optString("method").trim().uppercase(Locale.US)
+                val path = obj.optString("path").trim()
+                val label = obj.optString("label").trim()
+                val createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
+                val bodyJson = if (obj.isNull("body")) null else obj.opt("body")?.toString()
+
+                // Strict allowlist guard so untrusted payloads cannot target arbitrary paths or auth routes
+                if (key.isBlank() ||
+                    method !in setOf("POST", "PATCH", "PUT", "DELETE") ||
+                    !path.startsWith("/") ||
+                    path.startsWith("/auth/") ||
+                    path.contains("..")
+                ) {
+                    return ""
+                }
+
+                OfflineMutationDbHelper.getInstance(this@MainActivity).enqueue(
+                    idempotencyKey = key,
+                    method = method,
+                    path = path,
+                    bodyJson = bodyJson,
+                    label = label,
+                    createdAtMs = createdAtMs
+                )
+                notifyWebOfflineQueueCount()
+                key
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun getPendingOfflineMutationCount(): Int {
+            return OfflineMutationDbHelper.getInstance(this@MainActivity).countPending()
+        }
+
+        @JavascriptInterface
+        fun onSessionVerified() {
+            runOnUiThread {
+                updateWebViewCacheMode()
+                maybeShowOfflineApprovalDialog()
+            }
+        }
+
+        @JavascriptInterface
+        fun openSyncLogs() {
+            runOnUiThread {
+                startActivity(Intent(this@MainActivity, SyncLogsActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
         fun requestCurrentLocation() {
             runOnUiThread {
                 val hasFine = ContextCompat.checkSelfPermission(
@@ -430,6 +523,125 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun notifyWebOfflineQueueCount() {
+        val count = OfflineMutationDbHelper.getInstance(this).countPending()
+        runOnUiThread {
+            if (webViewConfigured) {
+                webView.evaluateJavascript(
+                    "window.__onOfflineQueueUpdated && window.__onOfflineQueueUpdated($count);",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun maybeShowOfflineApprovalDialog() {
+        if (isFinishing || isDestroyed || syncConfirmDialogShowing) return
+        if (!isNetworkAvailable()) return
+
+        val cookies = CookieManager.getInstance().getCookie(prefs.serverBaseUrl).orEmpty()
+        if (!cookies.contains("mm_session=")) return
+
+        val pending = OfflineMutationDbHelper.getInstance(this).listPendingApproval(limit = 100)
+        if (pending.isEmpty()) return
+
+        syncConfirmDialogShowing = true
+        val selected = BooleanArray(pending.size) { true }
+        val timeFmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+
+        val hint = TextView(this).apply {
+            text = "Phát hiện ${pending.size} yêu cầu đã lưu lúc mất mạng. Vui lòng kiểm tra kỹ trước khi gửi lên server (bỏ tick mục đáng ngờ):"
+            setTextColor(0xFF475569.toInt())
+            textSize = 13f
+            setPadding(0, 0, 0, (12 * resources.displayMetrics.density).toInt())
+        }
+        container.addView(hint)
+
+        pending.forEachIndexed { idx, item ->
+            val cb = CheckBox(this).apply {
+                isChecked = true
+                text = "${item.label}\n${item.method} ${item.path} · ${timeFmt.format(Date(item.createdAtMs))}"
+                textSize = 12f
+                setOnCheckedChangeListener { _, isChecked -> selected[idx] = isChecked }
+            }
+            container.addView(cb)
+
+            if (!item.bodyJson.isNullOrBlank()) {
+                val preview = TextView(this).apply {
+                    text = item.bodyJson.take(240)
+                    setTextColor(0xFF64748B.toInt())
+                    textSize = 10f
+                    setBackgroundColor(0xFFF1F5F9.toInt())
+                    val p = (6 * resources.displayMetrics.density).toInt()
+                    setPadding(p, p, p, p)
+                }
+                container.addView(preview)
+            }
+        }
+
+        val scroll = ScrollView(this).apply {
+            addView(container)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Duyệt đồng bộ offline")
+            .setView(scroll)
+            .setCancelable(false)
+            .setPositiveButton("Duyệt & Gửi") { _, _ ->
+                val approved = pending.filterIndexed { i, _ -> selected[i] }
+                sendApprovedOfflineMutations(approved)
+            }
+            .setNeutralButton("Để sau", null)
+            .setNegativeButton("Huỷ bỏ hết") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Xoá toàn bộ yêu cầu chờ?")
+                    .setMessage("Thao tác này sẽ xoá hết ${pending.size} yêu cầu offline chưa gửi.")
+                    .setPositiveButton("Xoá hết") { _, _ ->
+                        OfflineMutationDbHelper.getInstance(this).clearAll()
+                        notifyWebOfflineQueueCount()
+                        Toast.makeText(this, "Đã xoá hàng đợi yêu cầu offline", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Quay lại", null)
+                    .show()
+            }
+            .setOnDismissListener {
+                syncConfirmDialogShowing = false
+            }
+            .show()
+    }
+
+    private fun sendApprovedOfflineMutations(approved: List<OfflineMutation>) {
+        if (approved.isEmpty()) {
+            Toast.makeText(this, "Không có mục nào được chọn để gửi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Đang gửi ${approved.size} yêu cầu đã duyệt...", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            val result = OfflineMutationSender.sendApprovedBlocking(this, approved)
+            runOnUiThread {
+                notifyWebOfflineQueueCount()
+                if (result.succeededCount > 0 && webViewConfigured) {
+                    webView.reload()
+                }
+                val msg = when {
+                    result.authError ->
+                        "Cookie hết hạn khi gửi (${result.failedCount} lỗi). Đã ghi log."
+                    result.failedCount > 0 ->
+                        "Đã gửi ${result.succeededCount}, lỗi ${result.failedCount}. Mở Log để xem & retry."
+                    else ->
+                        "Đã đồng bộ thành công ${result.succeededCount} yêu cầu!"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureLockedWebView() {
         val allowedHost = Uri.parse(prefs.serverBaseUrl).host.orEmpty()
@@ -445,6 +657,11 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = if (isNetworkAvailable()) {
+                WebSettings.LOAD_DEFAULT
+            } else {
+                WebSettings.LOAD_CACHE_ELSE_NETWORK
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
