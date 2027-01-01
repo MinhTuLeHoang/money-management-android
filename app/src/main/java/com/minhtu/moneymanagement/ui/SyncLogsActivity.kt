@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -82,14 +83,37 @@ class SyncLogsActivity : AppCompatActivity() {
         btnRetryAllLogs.setOnClickListener {
             retryAll()
         }
+
+        applyActiveTheme()
     }
 
     override fun onResume() {
         super.onResume()
+        applyActiveTheme()
         renderLogs()
     }
 
+    private fun applyActiveTheme() {
+        val palette = NativeThemePalette.current(this)
+        palette.applySystemBars(this, palette.surface)
+
+        val root = findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup ?: return
+        root.setBackgroundColor(palette.canvas)
+        if (root.childCount >= 3) {
+            root.getChildAt(0).setBackgroundColor(palette.surface)
+            root.getChildAt(1).setBackgroundColor(palette.surface)
+            root.getChildAt(2).setBackgroundColor(palette.lineSubtle)
+        }
+        findViewById<ImageButton>(R.id.btnLogsBack).setColorFilter(palette.inkPrimary)
+        tvLogsSummary.setTextColor(palette.inkSecondary)
+        tvLogsEmpty.setTextColor(palette.inkMuted)
+        palette.styleTonalButton(btnRetryAllLogs)
+        palette.styleOutlinedButton(btnCopyAllLogs, destructive = false)
+        palette.styleOutlinedButton(btnClearAllLogs, destructive = true)
+    }
+
     private fun renderLogs() {
+        val palette = NativeThemePalette.current(this)
         val logDb = SyncLogDbHelper.getInstance(this)
         val mutationDb = OfflineMutationDbHelper.getInstance(this)
         val logs = logDb.listLogs(limit = 200)
@@ -113,6 +137,9 @@ class SyncLogsActivity : AppCompatActivity() {
 
         for (entry in logs) {
             val view = inflater.inflate(R.layout.item_sync_log, logsContainer, false)
+            view.background = palette.cardDrawable(this, 14f)
+            palette.styleOutlinedButton(view.findViewById(R.id.btnLogCopy), destructive = false)
+            palette.styleTonalButton(view.findViewById(R.id.btnLogRetry))
             view.findViewById<TextView>(R.id.tvLogSource).text = entry.source
             view.findViewById<TextView>(R.id.tvLogStatus).text =
                 entry.httpStatus?.let { "HTTP $it" } ?: "NETWORK"
