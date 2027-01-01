@@ -187,15 +187,90 @@ class SetupActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAdvancedServer).setOnClickListener {
             showAdvancedServerDialog()
         }
+
+        applyActiveTheme()
     }
 
     override fun onResume() {
         super.onResume()
+        applyActiveTheme()
         refreshStatusBadges()
         val apkToInstall = pendingApkInstall
         if (apkToInstall != null && apkToInstall.exists() && packageManager.canRequestPackageInstalls()) {
             pendingApkInstall = null
             AppUpdateChecker.installApk(this, apkToInstall)
+        }
+    }
+
+    private fun applyActiveTheme() {
+        val palette = NativeThemePalette.current(this)
+        palette.applySystemBars(this, palette.canvas)
+
+        val root = findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup ?: return
+        root.setBackgroundColor(palette.canvas)
+        val mainColumn = root.getChildAt(0) as? ViewGroup ?: return
+
+        val backBtn = findViewById<ImageButton>(R.id.btnBack)
+        backBtn.setColorFilter(palette.inkPrimary)
+
+        val skipBadgeIds = setOf(
+            R.id.tvNotiStatus,
+            R.id.tvLocationStatus,
+            R.id.tvBatteryStatus,
+            R.id.tvLocationWarning
+        )
+        val primaryBtnIds = setOf(R.id.btnOpenDashboard)
+        val tonalBtnIds = setOf(R.id.btnNotiAccess, R.id.btnLocationPerm, R.id.btnBatteryOpt, R.id.btnCheckUpdate, R.id.btnSyncNow)
+        val outlinedBtnIds = setOf(R.id.btnWatchedApps, R.id.btnAuthAction, R.id.btnViewSyncLogs)
+        val destructiveBtnIds = setOf(R.id.btnClearQueue)
+        val textBtnIds = setOf(R.id.btnAdvancedServer)
+
+        fun styleRecursive(view: View) {
+            when (view) {
+                is Button -> {
+                    when (view.id) {
+                        in primaryBtnIds -> palette.stylePrimaryButton(view)
+                        in tonalBtnIds -> palette.styleTonalButton(view)
+                        in outlinedBtnIds -> palette.styleOutlinedButton(view, destructive = false)
+                        in destructiveBtnIds -> palette.styleOutlinedButton(view, destructive = true)
+                        in textBtnIds -> palette.styleTextButton(view)
+                    }
+                }
+                is TextView -> {
+                    if (view.id in skipBadgeIds) return
+                    when (view.id) {
+                        R.id.tvSetupVersion -> view.setTextColor(palette.inkMuted)
+                        else -> {
+                            val sp = view.textSize / resources.displayMetrics.scaledDensity
+                            if (sp >= 14f && view.typeface?.isBold == true) {
+                                view.setTextColor(palette.inkPrimary)
+                            } else {
+                                view.setTextColor(palette.inkSecondary)
+                            }
+                        }
+                    }
+                }
+                is ViewGroup -> {
+                    for (i in 0 until view.childCount) {
+                        styleRecursive(view.getChildAt(i))
+                    }
+                }
+                else -> {
+                    val h = view.layoutParams?.height ?: 0
+                    if (h in 1..4) {
+                        view.setBackgroundColor(palette.lineSubtle)
+                    }
+                }
+            }
+        }
+
+        // First child is top bar; subsequent LinearLayouts are cards
+        for (i in 0 until mainColumn.childCount) {
+            val child = mainColumn.getChildAt(i)
+            if (i > 0 && child is android.widget.LinearLayout) {
+                child.background = palette.cardDrawable(this, 16f)
+            }
+            styleRecursive(child)
         }
     }
 
